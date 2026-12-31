@@ -1,0 +1,31 @@
+services:
+  llm-wiki:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: llm-wiki:local
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      LLM_WIKI_DATA_DIR: /data
+      LLM_WIKI_PUBLIC_URL: ${LLM_WIKI_PUBLIC_URL:-http://localhost:8080}
+      LLM_WIKI_MAX_UPLOAD_BYTES: ${LLM_WIKI_MAX_UPLOAD_BYTES:-10485760}
+      LLM_WIKI_SESSION_TTL: ${LLM_WIKI_SESSION_TTL:-168h}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    command:
+      - serve
+      - --data-dir
+      - /data
+      - --listen
+      - 0.0.0.0:8080
+    ports:
+      - "${LLM_WIKI_BIND:-127.0.0.1}:${LLM_WIKI_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/readyz | grep -q '\"status\":\"ok\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

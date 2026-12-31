@@ -1,0 +1,13 @@
+.git
+.gitignore
+.dockerignore
+.env
+data
+bin
+vault
+backup
+*.db
+*.db-shm
+*.db-wal
+*.bleve
+*.bleve.mapping-version
