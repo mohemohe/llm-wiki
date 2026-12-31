@@ -1,5 +1,5 @@
 # Persistent data bind-mounted by Docker Compose
-/data/
+/data
 /bin/
 /llm-wiki
 /vault/
