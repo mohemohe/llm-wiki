@@ -15,7 +15,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mohemohe/llm-wiki/internal/auth"
 	"github.com/mohemohe/llm-wiki/internal/blob"
 	"github.com/mohemohe/llm-wiki/internal/httpapi"
 	mcpserver "github.com/mohemohe/llm-wiki/internal/mcp"
@@ -29,8 +28,6 @@ import (
 type testEnv struct {
 	ts     *httptest.Server
 	svc    *wiki.Service
-	auth   *auth.Manager
-	token  string
 	web    *web.Web
 	client *http.Client
 }
@@ -56,48 +53,31 @@ func newEnv(t *testing.T) *testEnv {
 	if err := svc.EnsureIndex(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	authMgr := auth.New(st, time.Hour)
-	if _, err := authMgr.InitAdmin(context.Background(), "admin", "password123"); err != nil {
-		t.Fatal(err)
-	}
-	admin := model.Actor{Type: model.ActorAdmin, ID: "admin", Name: "admin", Admin: true}
-	project, err := svc.CreateProject(context.Background(), admin, "demo", "Demo", "integration")
+	_, err = svc.CreateProject(context.Background(), "demo", "Demo", "integration")
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, _, err := authMgr.CreateToken(context.Background(), "test-agent", map[string]string{project.ID: model.AccessWrite})
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := &httpapi.API{Service: svc, Auth: authMgr}
+	api := &httpapi.API{Service: svc}
 	mcpServer := mcpserver.NewServer(svc)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, nil)
-	webHandler, err := web.New(svc, authMgr, nil, false)
+	webHandler, err := web.New(svc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", api.Handler())
-	mux.Handle("/mcp", api.RequireToken(mcpHandler))
+	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/", webHandler.Handler())
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	return &testEnv{ts: ts, svc: svc, auth: authMgr, token: plain, web: webHandler, client: &http.Client{Timeout: 15 * time.Second}}
-}
-
-type bearerTransport struct{ token string }
-
-func (b *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+b.token)
-	return http.DefaultTransport.RoundTrip(clone)
+	return &testEnv{ts: ts, svc: svc, web: webHandler, client: &http.Client{Timeout: 15 * time.Second}}
 }
 
 func (e *testEnv) mcpSession(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
 	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
-		Endpoint: e.ts.URL + "/mcp", HTTPClient: &http.Client{Transport: &bearerTransport{token: e.token}, Timeout: 15 * time.Second},
+		Endpoint: e.ts.URL + "/mcp", HTTPClient: &http.Client{Timeout: 15 * time.Second},
 		DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {
@@ -129,8 +109,8 @@ func TestMCPToolRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	if len(tools.Tools) != 16 {
-		t.Fatalf("expected 16 tools, got %d", len(tools.Tools))
+	if len(tools.Tools) != 17 {
+		t.Fatalf("expected 17 tools, got %d", len(tools.Tools))
 	}
 	names := map[string]bool{}
 	for _, tool := range tools.Tools {
@@ -144,6 +124,10 @@ func TestMCPToolRoundTrip(t *testing.T) {
 	text, isErr := callTool(t, session, "wiki_list_projects", map[string]any{})
 	if isErr || !strings.Contains(text, "demo") {
 		t.Fatalf("wiki_list_projects failed: %v %s", isErr, text)
+	}
+	text, isErr = callTool(t, session, "wiki_create_project", map[string]any{"slug": "by-agent", "name": "By Agent"})
+	if isErr || !strings.Contains(text, "by-agent") {
+		t.Fatalf("wiki_create_project failed: %v %s", isErr, text)
 	}
 	text, isErr = callTool(t, session, "wiki_get_schema", map[string]any{"project": "demo"})
 	if isErr || !strings.Contains(text, "ワークフロー") {
@@ -266,40 +250,17 @@ func TestMCPToolRoundTrip(t *testing.T) {
 	}
 }
 
-func TestWebUILoginAndEdit(t *testing.T) {
+func TestWebUICreatePage(t *testing.T) {
 	env := newEnv(t)
-	jar := &cookieJar{}
-	client := &http.Client{Jar: jar, Timeout: 15 * time.Second}
-	resp, err := client.Get(env.ts.URL + "/login")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(body), "LLM Wiki") {
-		t.Fatalf("login page: %d", resp.StatusCode)
-	}
-	resp, err = client.PostForm(env.ts.URL+"/login", url.Values{"username": {"admin"}, "password": {"password123"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(body), "Demo") {
-		t.Fatalf("dashboard after login: %d %s", resp.StatusCode, string(body)[:min(200, len(body))])
-	}
-	csrf := extractCSRF(string(body))
-	if csrf == "" {
-		t.Fatal("csrf token not found")
-	}
+	client := env.client
 	// Create a page via WebUI form.
-	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages", url.Values{
-		"csrf": {csrf}, "title": {"Web Page"}, "body": {"Hello [[web]]"}, "type": {"note"}, "summary": {"web created"},
+	resp, err := client.PostForm(env.ts.URL+"/p/demo/pages", url.Values{
+		"title": {"Web Page"}, "body": {"Hello [[web]]"}, "type": {"note"}, "summary": {"web created"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ = io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(body), "Web Page") {
 		t.Fatalf("create page via web: %d %s", resp.StatusCode, string(body)[:min(300, len(body))])
@@ -308,7 +269,7 @@ func TestWebUILoginAndEdit(t *testing.T) {
 
 func TestWebUIPagesRender(t *testing.T) {
 	env := newEnv(t)
-	admin := model.Actor{Type: model.ActorAdmin, ID: "admin", Name: "admin", Admin: true}
+	admin := model.Actor{Type: model.ActorWeb, ID: "admin"}
 	ctx := context.Background()
 	src, err := env.svc.AddSource(ctx, admin, "demo", model.AddSourceInput{Title: "Raw", Content: "raw content"})
 	if err != nil {
@@ -326,27 +287,13 @@ func TestWebUIPagesRender(t *testing.T) {
 	if _, err := env.svc.AppendLog(ctx, admin, "demo", model.LogInput{Kind: model.LogIngest, Title: "seed", Body: "seed log", PageRefs: []string{page.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	jar := &cookieJar{}
-	client := &http.Client{Jar: jar, Timeout: 15 * time.Second}
-	resp, err := client.PostForm(env.ts.URL+"/login", url.Values{"username": {"admin"}, "password": {"password123"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("login: %d", resp.StatusCode)
-	}
-	csrf := extractCSRF(string(body))
-	if csrf == "" {
-		t.Fatal("no csrf")
-	}
+	client := env.client
 	paths := []string{
 		"/", "/p/demo", "/p/demo/search?q=updated&kind=page", "/p/demo/pages/new",
 		"/p/demo/pages/" + url.PathEscape(page.Slug), "/p/demo/pages/" + url.PathEscape(page.Slug) + "/edit",
 		"/p/demo/pages/" + url.PathEscape(page.Slug) + "/history?from=1&to=2",
 		"/p/demo/sources", "/p/demo/sources/" + src.ID, "/p/demo/sources/" + src.ID + "/download",
-		"/p/demo/log", "/p/demo/lint", "/p/demo/settings", "/tokens", "/account",
+		"/p/demo/log", "/p/demo/lint", "/p/demo/settings",
 	}
 	for _, path := range paths {
 		resp, err := client.Get(env.ts.URL + path)
@@ -362,7 +309,7 @@ func TestWebUIPagesRender(t *testing.T) {
 			t.Fatalf("GET %s: template error", path)
 		}
 	}
-	resp, err = client.Get(env.ts.URL + "/p/demo/pages/does-not-exist")
+	resp, err := client.Get(env.ts.URL + "/p/demo/pages/does-not-exist")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +320,7 @@ func TestWebUIPagesRender(t *testing.T) {
 	}
 	// Edit form update.
 	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages/"+url.PathEscape(page.Slug)+"/edit", url.Values{
-		"csrf": {csrf}, "expected_revision": {"2"}, "title": {"Render Test"}, "slug": {page.Slug},
+		"expected_revision": {"2"}, "title": {"Render Test"}, "slug": {page.Slug},
 		"type": {"note"}, "summary": {"summary2"}, "body": {"new body"}, "tags": {"tag, tag2"}, "source_ids": {src.ID},
 	})
 	if err != nil {
@@ -386,7 +333,7 @@ func TestWebUIPagesRender(t *testing.T) {
 	}
 	// Stale edit must render a conflict warning, not overwrite.
 	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages/"+url.PathEscape(page.Slug)+"/edit", url.Values{
-		"csrf": {csrf}, "expected_revision": {"2"}, "title": {"Stale"}, "slug": {page.Slug},
+		"expected_revision": {"2"}, "title": {"Stale"}, "slug": {page.Slug},
 		"type": {"note"}, "summary": {"stale"}, "body": {"stale body"},
 	})
 	if err != nil {
@@ -397,23 +344,9 @@ func TestWebUIPagesRender(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(b), "競合が発生しました") {
 		t.Fatalf("conflict page: %d", resp.StatusCode)
 	}
-	// Token creation through the WebUI.
-	projects, _ := env.svc.ListProjects(ctx, admin)
-	resp, err = client.PostForm(env.ts.URL+"/tokens", url.Values{
-		"csrf": {csrf}, "name": {"web-token"}, "grant_" + projects[0].ID: {"1"}, "access_" + projects[0].ID: {"write"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "llmw_") {
-		t.Fatalf("token creation page: %d", resp.StatusCode)
-	}
 	// Markdown preview endpoint used by the editor.
 	previewReq, _ := http.NewRequest("POST", env.ts.URL+"/preview", strings.NewReader(url.Values{"body": {"Hi [[Render Test]]"}, "project": {"demo"}}.Encode()))
 	previewReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	previewReq.Header.Set("X-CSRF-Token", csrf)
 	resp, err = client.Do(previewReq)
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +359,6 @@ func TestWebUIPagesRender(t *testing.T) {
 	// Source upload through the WebUI form.
 	var upload bytes.Buffer
 	mw := multipart.NewWriter(&upload)
-	_ = mw.WriteField("csrf", csrf)
 	_ = mw.WriteField("title", "Web Upload")
 	fw, _ := mw.CreateFormFile("file", "web-upload.md")
 	_, _ = fw.Write([]byte("web upload body 共有"))
@@ -444,7 +376,7 @@ func TestWebUIPagesRender(t *testing.T) {
 	}
 	// Delete, restore, and revert through the WebUI.
 	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages/"+url.PathEscape(page.Slug)+"/delete", url.Values{
-		"csrf": {csrf}, "expected_revision": {"3"}, "reason": {"web delete"},
+		"expected_revision": {"3"}, "reason": {"web delete"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -455,7 +387,7 @@ func TestWebUIPagesRender(t *testing.T) {
 		t.Fatalf("web delete: %d", resp.StatusCode)
 	}
 	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages/"+url.PathEscape(page.Slug)+"/restore", url.Values{
-		"csrf": {csrf}, "expected_revision": {"4"},
+		"expected_revision": {"4"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -466,7 +398,7 @@ func TestWebUIPagesRender(t *testing.T) {
 		t.Fatalf("web restore: %d", resp.StatusCode)
 	}
 	resp, err = client.PostForm(env.ts.URL+"/p/demo/pages/"+url.PathEscape(page.Slug)+"/revert", url.Values{
-		"csrf": {csrf}, "expected_revision": {"5"}, "target_revision": {"1"},
+		"expected_revision": {"5"}, "target_revision": {"1"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -486,7 +418,6 @@ func TestRESTAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+env.token)
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
 		}
@@ -553,38 +484,10 @@ func TestRESTAPI(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `"status":"active"`) {
 		t.Fatalf("restore: %d %s", resp.StatusCode, body)
 	}
-	// Missing auth.
-	resp, _ = http.Get(base + "/api/v1/projects")
-	if resp.StatusCode != 401 {
-		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	resp, body = do("POST", "/api/v1/projects", strings.NewReader(`{"slug":"rest","name":"REST"}`), "application/json")
+	if resp.StatusCode != 201 {
+		t.Fatalf("create project: %d %s", resp.StatusCode, body)
 	}
-	resp.Body.Close()
 }
 
 func strPtr(s string) *string { return &s }
-
-func extractCSRF(html string) string {
-	const marker = `name="csrf-token" content="`
-	i := strings.Index(html, marker)
-	if i < 0 {
-		return ""
-	}
-	rest := html[i+len(marker):]
-	j := strings.Index(rest, `"`)
-	if j < 0 {
-		return ""
-	}
-	return rest[:j]
-}
-
-type cookieJar struct {
-	cookies []*http.Cookie
-}
-
-func (j *cookieJar) SetCookies(_ *url.URL, cookies []*http.Cookie) {
-	j.cookies = append(j.cookies, cookies...)
-}
-
-func (j *cookieJar) Cookies(_ *url.URL) []*http.Cookie {
-	return j.cookies
-}

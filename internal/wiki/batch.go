@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) ApplyChanges(ctx context.Context, actor model.Actor, projectSlug string, in model.BatchInput) (model.BatchResult, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.BatchResult{}, err
 	}

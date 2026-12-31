@@ -10,20 +10,19 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohemohe/llm-wiki/internal/auth"
 	"github.com/mohemohe/llm-wiki/internal/model"
 	"github.com/mohemohe/llm-wiki/internal/wiki"
 )
 
 type API struct {
 	Service *wiki.Service
-	Auth    *auth.Manager
 	Logger  *slog.Logger
 }
 
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/projects", a.listProjects)
+	mux.HandleFunc("POST /api/v1/projects", a.createProject)
 	mux.HandleFunc("GET /api/v1/projects/{project}/schema", a.getSchema)
 	mux.HandleFunc("GET /api/v1/projects/{project}/search", a.search)
 	mux.HandleFunc("GET /api/v1/projects/{project}/pages", a.listPages)
@@ -43,33 +42,11 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/projects/{project}/log", a.readLog)
 	mux.HandleFunc("POST /api/v1/projects/{project}/log", a.appendLog)
 	mux.HandleFunc("GET /api/v1/projects/{project}/lint", a.lint)
-	return a.RequireToken(mux)
+	return mux
 }
 
-// RequireToken authenticates an API/MCP request using a bearer token and
-// places the resulting actor in the request context.
-func (a *API) RequireToken(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
-		scheme, token, ok := strings.Cut(strings.TrimSpace(header), " ")
-		if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
-			a.writeError(w, r, model.ErrUnauthenticated("bearer token required"))
-			return
-		}
-		token = strings.TrimSpace(token)
-		actor, err := a.Auth.AuthenticateToken(r.Context(), token)
-		if err != nil {
-			a.writeError(w, r, err)
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), actor)))
-	})
-}
-
-func actor(r *http.Request) model.Actor {
-	a, _ := model.ActorFromContext(r.Context())
-	return a
-}
+// apiActor attributes changes made through the REST API in page history and logs.
+var apiActor = model.Actor{Type: model.ActorAgent, ID: "rest"}
 
 func (a *API) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	me := model.AsError(err)
@@ -125,7 +102,7 @@ func parseTags(r *http.Request) []string {
 }
 
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := a.Service.ListProjects(r.Context(), actor(r))
+	projects, err := a.Service.ListProjects(r.Context())
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -133,8 +110,26 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
 }
 
+func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Slug        string `json:"slug"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	out, err := a.Service.CreateProject(r.Context(), in.Slug, in.Name, in.Description)
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
 func (a *API) getSchema(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Service.GetSchema(r.Context(), actor(r), r.PathValue("project"))
+	out, err := a.Service.GetSchema(r.Context(), r.PathValue("project"))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -153,7 +148,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.SearchWiki(r.Context(), actor(r), r.PathValue("project"), model.SearchInput{
+	out, err := a.Service.SearchWiki(r.Context(), r.PathValue("project"), model.SearchInput{
 		Query: r.URL.Query().Get("q"), Kind: r.URL.Query().Get("kind"), Type: r.URL.Query().Get("type"),
 		Tags: parseTags(r), Match: r.URL.Query().Get("match"), Sort: r.URL.Query().Get("sort"),
 		Limit: limit, Offset: offset,
@@ -176,7 +171,7 @@ func (a *API) listPages(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.ListPages(r.Context(), actor(r), r.PathValue("project"), model.ListPagesInput{
+	out, err := a.Service.ListPages(r.Context(), r.PathValue("project"), model.ListPagesInput{
 		Type: r.URL.Query().Get("type"), Tag: r.URL.Query().Get("tag"), Sort: r.URL.Query().Get("sort"),
 		Limit: limit, Offset: offset,
 	})
@@ -193,7 +188,7 @@ func (a *API) createPage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.CreatePage(r.Context(), actor(r), r.PathValue("project"), in)
+	out, err := a.Service.CreatePage(r.Context(), apiActor, r.PathValue("project"), in)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -211,7 +206,7 @@ func (a *API) getPage(w http.ResponseWriter, r *http.Request) {
 		}
 		rev = &n
 	}
-	out, err := a.Service.GetPage(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), rev)
+	out, err := a.Service.GetPage(r.Context(), r.PathValue("project"), r.PathValue("ref"), rev)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -234,7 +229,7 @@ func (a *API) updatePage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, model.ErrValidation("expected_revision is required"))
 		return
 	}
-	out, err := a.Service.UpdatePage(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), in.ExpectedRevision, in.UpdatePageInput)
+	out, err := a.Service.UpdatePage(r.Context(), apiActor, r.PathValue("project"), r.PathValue("ref"), in.ExpectedRevision, in.UpdatePageInput)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -252,7 +247,7 @@ func (a *API) deletePage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, model.ErrValidation("expected_revision query parameter is required"))
 		return
 	}
-	out, err := a.Service.DeletePage(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), expected, r.URL.Query().Get("reason"))
+	out, err := a.Service.DeletePage(r.Context(), apiActor, r.PathValue("project"), r.PathValue("ref"), expected, r.URL.Query().Get("reason"))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -271,7 +266,7 @@ func (a *API) restorePage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.RestorePage(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), in.ExpectedRevision)
+	out, err := a.Service.RestorePage(r.Context(), apiActor, r.PathValue("project"), r.PathValue("ref"), in.ExpectedRevision)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -289,7 +284,7 @@ func (a *API) revertPage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, model.ErrValidation("target_revision is required"))
 		return
 	}
-	out, err := a.Service.RevertToRevision(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), in.TargetRevision, in.ExpectedRevision)
+	out, err := a.Service.RevertToRevision(r.Context(), apiActor, r.PathValue("project"), r.PathValue("ref"), in.TargetRevision, in.ExpectedRevision)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -308,7 +303,7 @@ func (a *API) history(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.History(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), from, to)
+	out, err := a.Service.History(r.Context(), r.PathValue("project"), r.PathValue("ref"), from, to)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -327,7 +322,7 @@ func (a *API) diff(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.History(r.Context(), actor(r), r.PathValue("project"), r.PathValue("ref"), from, to)
+	out, err := a.Service.History(r.Context(), r.PathValue("project"), r.PathValue("ref"), from, to)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -341,7 +336,7 @@ func (a *API) applyChanges(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.ApplyChanges(r.Context(), actor(r), r.PathValue("project"), in)
+	out, err := a.Service.ApplyChanges(r.Context(), apiActor, r.PathValue("project"), in)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -350,7 +345,7 @@ func (a *API) applyChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listSources(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Service.ListSources(r.Context(), actor(r), r.PathValue("project"))
+	out, err := a.Service.ListSources(r.Context(), r.PathValue("project"))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -387,7 +382,7 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		if mediaType == "" {
 			mediaType = hdr.Header.Get("Content-Type")
 		}
-		out, err := a.Service.AddSourceBytes(r.Context(), actor(r), project, title, r.FormValue("uri"), mediaType, hdr.Filename, data)
+		out, err := a.Service.AddSourceBytes(r.Context(), apiActor, project, title, r.FormValue("uri"), mediaType, hdr.Filename, data)
 		if err != nil {
 			a.writeError(w, r, err)
 			return
@@ -400,7 +395,7 @@ func (a *API) createSource(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.AddSource(r.Context(), actor(r), project, in)
+	out, err := a.Service.AddSource(r.Context(), apiActor, project, in)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -419,7 +414,7 @@ func (a *API) getSource(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.GetSource(r.Context(), actor(r), r.PathValue("project"), r.PathValue("id"), offset, limit)
+	out, err := a.Service.GetSource(r.Context(), r.PathValue("project"), r.PathValue("id"), offset, limit)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -428,7 +423,7 @@ func (a *API) getSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getSourceContent(w http.ResponseWriter, r *http.Request) {
-	src, data, err := a.Service.GetSourceBytes(r.Context(), actor(r), r.PathValue("project"), r.PathValue("id"))
+	src, data, err := a.Service.GetSourceBytes(r.Context(), r.PathValue("project"), r.PathValue("id"))
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -477,7 +472,7 @@ func (a *API) readLog(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.ReadLog(r.Context(), actor(r), r.PathValue("project"), r.URL.Query().Get("kind"), limit, offset)
+	out, err := a.Service.ReadLog(r.Context(), r.PathValue("project"), r.URL.Query().Get("kind"), limit, offset)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -491,7 +486,7 @@ func (a *API) appendLog(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, err)
 		return
 	}
-	out, err := a.Service.AppendLog(r.Context(), actor(r), r.PathValue("project"), in)
+	out, err := a.Service.AppendLog(r.Context(), apiActor, r.PathValue("project"), in)
 	if err != nil {
 		a.writeError(w, r, err)
 		return
@@ -500,7 +495,7 @@ func (a *API) appendLog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) lint(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Service.Lint(r.Context(), actor(r), r.PathValue("project"))
+	out, err := a.Service.Lint(r.Context(), r.PathValue("project"))
 	if err != nil {
 		a.writeError(w, r, err)
 		return

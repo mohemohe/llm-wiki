@@ -9,8 +9,8 @@ import (
 	"github.com/mohemohe/llm-wiki/internal/model"
 )
 
-func (s *Service) Lint(ctx context.Context, actor model.Actor, projectSlug string) (model.LintReport, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) Lint(ctx context.Context, projectSlug string) (model.LintReport, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.LintReport{}, err
 	}
@@ -167,7 +167,7 @@ func (s *Service) Lint(ctx context.Context, actor model.Actor, projectSlug strin
 		if !sourceIDs[src.ID] {
 			findings = append(findings, model.LintFinding{
 				Rule: "unreferenced_source", Severity: "info",
-				Message: "source is not referenced by any active page",
+				Message:  "source is not referenced by any active page",
 				SourceID: src.ID, Target: src.Title,
 			})
 		}
@@ -184,8 +184,8 @@ func (s *Service) Lint(ctx context.Context, actor model.Actor, projectSlug strin
 	return model.LintReport{ProjectSlug: project.Slug, Findings: findings, GeneratedAt: now}, nil
 }
 
-func (s *Service) GenerateIndexMarkdown(ctx context.Context, actor model.Actor, projectSlug string) (string, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GenerateIndexMarkdown(ctx context.Context, projectSlug string) (string, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return "", err
 	}

@@ -63,7 +63,7 @@ func (s *Service) AddSource(ctx context.Context, actor model.Actor, projectSlug 
 }
 
 func (s *Service) AddSourceBytes(ctx context.Context, actor model.Actor, projectSlug, title, uri, mediaType, filename string, data []byte) (model.Source, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Source{}, err
 	}
@@ -126,8 +126,8 @@ func boolInt(b bool) int {
 	return 0
 }
 
-func (s *Service) ListSources(ctx context.Context, actor model.Actor, projectSlug string) ([]model.Source, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) ListSources(ctx context.Context, projectSlug string) ([]model.Source, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +148,8 @@ func (s *Service) ListSources(ctx context.Context, actor model.Actor, projectSlu
 	return out, rows.Err()
 }
 
-func (s *Service) GetSource(ctx context.Context, actor model.Actor, projectSlug, id string, offset, limit int) (model.SourceContent, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GetSource(ctx context.Context, projectSlug, id string, offset, limit int) (model.SourceContent, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.SourceContent{}, err
 	}
@@ -211,8 +211,8 @@ func (s *Service) GetSource(ctx context.Context, actor model.Actor, projectSlug,
 
 // GetSourceBytes returns the immutable raw bytes for a source. It is used by
 // the download endpoint and the WebUI source viewer.
-func (s *Service) GetSourceBytes(ctx context.Context, actor model.Actor, projectSlug, id string) (model.Source, []byte, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GetSourceBytes(ctx context.Context, projectSlug, id string) (model.Source, []byte, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Source{}, nil, err
 	}

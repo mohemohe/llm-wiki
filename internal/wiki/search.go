@@ -210,8 +210,8 @@ func (s *Service) Reindex(ctx context.Context) (model.ReindexResult, error) {
 	return model.ReindexResult{Pages: len(pages), Sources: len(sources)}, nil
 }
 
-func (s *Service) SearchWiki(ctx context.Context, actor model.Actor, projectSlug string, in model.SearchInput) (model.SearchResult, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) SearchWiki(ctx context.Context, projectSlug string, in model.SearchInput) (model.SearchResult, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.SearchResult{}, err
 	}

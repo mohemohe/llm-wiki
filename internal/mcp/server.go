@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,8 +15,7 @@ import (
 
 const Version = "0.1.0"
 
-// NewServer builds an MCP server exposing the LLM Wiki tools. Authentication
-// and actor injection are handled by the HTTP layer.
+// NewServer builds an MCP server exposing the LLM Wiki tools.
 func NewServer(svc *wiki.Service) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "llm-wiki", Title: "LLM Wiki", Version: Version}, &mcp.ServerOptions{
 		Instructions: "Shared LLM Wiki for agent memory. Read wiki_get_schema for the project first, search before writing, cite raw sources, and use wiki_apply_changes for multi-page updates.",
@@ -29,16 +27,14 @@ func NewServer(svc *wiki.Service) *mcp.Server {
 // RunStdioBridge connects to a remote LLM Wiki MCP endpoint and forwards tool
 // calls over stdio. It lets MCP clients that only support stdio use the shared
 // server without giving them direct database access.
-func RunStdioBridge(ctx context.Context, endpoint, token string) error {
+func RunStdioBridge(ctx context.Context, endpoint string) error {
 	endpoint = strings.TrimRight(endpoint, "/")
 	if !strings.HasSuffix(endpoint, "/mcp") {
 		endpoint += "/mcp"
 	}
-	httpClient := &http.Client{Transport: &bearerTransport{token: token, base: http.DefaultTransport}}
 	client := mcp.NewClient(&mcp.Implementation{Name: "llm-wiki-bridge", Version: Version}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:             endpoint,
-		HTTPClient:           httpClient,
 		DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {
@@ -86,15 +82,4 @@ func RunStdioBridge(ctx context.Context, endpoint, token string) error {
 		})
 	}
 	return local.Run(ctx, &mcp.StdioTransport{})
-}
-
-type bearerTransport struct {
-	token string
-	base  http.RoundTripper
-}
-
-func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
-	return t.base.RoundTrip(clone)
 }

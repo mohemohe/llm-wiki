@@ -34,8 +34,8 @@ func TestExportBackupRestoreDoctor(t *testing.T) {
 	if err := svc.EnsureIndex(ctx); err != nil {
 		t.Fatal(err)
 	}
-	admin := model.Actor{Type: model.ActorAdmin, ID: "admin", Name: "admin", Admin: true}
-	if _, err := svc.CreateProject(ctx, admin, "demo", "Demo", "desc"); err != nil {
+	admin := model.Actor{Type: model.ActorWeb, ID: "admin"}
+	if _, err := svc.CreateProject(ctx, "demo", "Demo", "desc"); err != nil {
 		t.Fatal(err)
 	}
 	src, err := svc.AddSource(ctx, admin, "demo", model.AddSourceInput{Title: "Notes", Content: "raw source body"})

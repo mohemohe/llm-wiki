@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -10,26 +9,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sort"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"golang.org/x/term"
 
-	"github.com/mohemohe/llm-wiki/internal/auth"
 	"github.com/mohemohe/llm-wiki/internal/blob"
 	"github.com/mohemohe/llm-wiki/internal/config"
 	"github.com/mohemohe/llm-wiki/internal/export"
+	"github.com/mohemohe/llm-wiki/internal/httpapi"
 	mcpserver "github.com/mohemohe/llm-wiki/internal/mcp"
-	"github.com/mohemohe/llm-wiki/internal/model"
 	"github.com/mohemohe/llm-wiki/internal/ops"
 	"github.com/mohemohe/llm-wiki/internal/search"
 	"github.com/mohemohe/llm-wiki/internal/store"
 	"github.com/mohemohe/llm-wiki/internal/web"
 	"github.com/mohemohe/llm-wiki/internal/wiki"
-	"github.com/mohemohe/llm-wiki/internal/httpapi"
 )
 
 const version = "0.1.0"
@@ -49,32 +43,7 @@ func run(args []string) error {
 	switch args[0] {
 	case "serve":
 		return cmdServe(args[1:])
-	case "admin":
-		if len(args) < 2 {
-			return errors.New("usage: llm-wiki admin init|passwd")
-		}
-		switch args[1] {
-		case "init":
-			return cmdAdminInit(args[2:])
-		case "passwd":
-			return cmdAdminPasswd(args[2:])
-		default:
-			return fmt.Errorf("unknown admin command: %s", args[1])
-		}
-	case "token":
-		if len(args) < 2 {
-			return errors.New("usage: llm-wiki token create|list|revoke")
-		}
-		switch args[1] {
-		case "create":
-			return cmdTokenCreate(args[2:])
-		case "list":
-			return cmdTokenList(args[2:])
-		case "revoke":
-			return cmdTokenRevoke(args[2:])
-		default:
-			return fmt.Errorf("unknown token command: %s", args[1])
-		}
+
 	case "project":
 		if len(args) < 2 {
 			return errors.New("usage: llm-wiki project create|list")
@@ -114,19 +83,16 @@ func usage() {
 
 Usage:
   llm-wiki serve [flags]
-  llm-wiki admin init|passwd [flags]
-  llm-wiki token create|list|revoke [flags]
   llm-wiki project create|list [flags]
   llm-wiki reindex [flags]
   llm-wiki export --out DIR [--project SLUG] [flags]
   llm-wiki backup --out DIR [flags]
   llm-wiki doctor [flags]
-  llm-wiki mcp-stdio --server URL --token TOKEN
+  llm-wiki mcp-stdio --server URL
   llm-wiki version
 
-Data flags: --data-dir, --listen, --public-url, --max-upload-bytes, --session-ttl
-(or LLM_WIKI_DATA_DIR, LLM_WIKI_LISTEN, LLM_WIKI_PUBLIC_URL,
- LLM_WIKI_MAX_UPLOAD_BYTES, LLM_WIKI_SESSION_TTL).
+Data flags: --data-dir, --listen, --max-upload-bytes
+(or LLM_WIKI_DATA_DIR, LLM_WIKI_LISTEN, LLM_WIKI_MAX_UPLOAD_BYTES).
 Offline commands acquire an exclusive lock on the data directory and therefore
 cannot run while the server is running.`)
 }
@@ -179,26 +145,18 @@ func cmdServe(args []string) error {
 	if err := svc.EnsureIndex(ctx); err != nil {
 		return fmt.Errorf("initialize search index: %w", err)
 	}
-	authMgr := auth.New(st, cfg.SessionTTL)
-	hasAdmin, err := authMgr.HasAdmin(ctx)
-	if err != nil {
-		return err
-	}
-	if !hasAdmin {
-		return errors.New("admin user is not initialized; run `llm-wiki admin init` first")
-	}
 	mcpServer := mcpserver.NewServer(svc)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, &mcp.StreamableHTTPOptions{
 		// The server is normally reached through a reverse proxy on localhost
 		// with the public Host header, which trips the SDK's localhost DNS
-		// rebinding guard. Authentication is enforced by the bearer token.
+		// rebinding guard.
 		Logger:                     logger,
 		DisableLocalhostProtection: true,
 		MaxRequestBodyBytes:        cfg.MaxUploadBytes + (1 << 20),
 		SessionTimeout:             30 * time.Minute,
 	})
-	api := &httpapi.API{Service: svc, Auth: authMgr, Logger: logger}
-	webHandler, err := web.New(svc, authMgr, logger, cfg.SecureCookies())
+	api := &httpapi.API{Service: svc, Logger: logger}
+	webHandler, err := web.New(svc, logger)
 	if err != nil {
 		return err
 	}
@@ -222,7 +180,7 @@ func cmdServe(args []string) error {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.Handle("/api/v1/", api.Handler())
-	mux.Handle("/mcp", api.RequireToken(mcpHandler))
+	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/", webHandler.Handler())
 
 	go func() {
@@ -239,18 +197,6 @@ func cmdServe(args []string) error {
 			}
 		}
 	}()
-	go func() {
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = authMgr.CleanupSessions(ctx)
-			}
-		}
-	}()
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -260,7 +206,7 @@ func cmdServe(args []string) error {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("llm-wiki listening", "addr", cfg.Listen, "public_url", cfg.PublicURL)
+		logger.Info("llm-wiki listening", "addr", cfg.Listen)
 		errCh <- srv.ListenAndServe()
 	}()
 	select {
@@ -277,214 +223,6 @@ func cmdServe(args []string) error {
 		}
 		return err
 	}
-}
-
-func readLine(prompt string) (string, error) {
-	fmt.Fprint(os.Stderr, prompt)
-	line, err := stdinReader.ReadString('\n')
-	if err != nil && line == "" {
-		return "", err
-	}
-	return strings.TrimSpace(line), nil
-}
-
-var stdinReader = bufio.NewReader(os.Stdin)
-
-func readPassword(prompt string) (string, error) {
-	fmt.Fprint(os.Stderr, prompt)
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		b, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(string(b)), nil
-	}
-	return readLine("")
-}
-
-func cmdAdminInit(args []string) error {
-	cfg, fs := configFlags("admin init")
-	username := fs.String("username", "admin", "admin username")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	lock, err := store.AcquireLock(cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	st, err := store.Open(cfg.DBPath())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	pw, err := readPassword("password: ")
-	if err != nil {
-		return err
-	}
-	pw2, err := readPassword("confirm password: ")
-	if err != nil {
-		return err
-	}
-	if pw != pw2 {
-		return errors.New("passwords do not match")
-	}
-	u, err := auth.New(st, cfg.SessionTTL).InitAdmin(context.Background(), *username, pw)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("admin initialized: %s (%s)\n", u.Username, u.ID)
-	return nil
-}
-
-func cmdAdminPasswd(args []string) error {
-	cfg, fs := configFlags("admin passwd")
-	username := fs.String("username", "admin", "admin username")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	lock, err := store.AcquireLock(cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	st, err := store.Open(cfg.DBPath())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	mgr := auth.New(st, cfg.SessionTTL)
-	u, err := mgr.GetAdminByUsername(context.Background(), *username)
-	if err != nil {
-		return err
-	}
-	pw, err := readPassword("new password: ")
-	if err != nil {
-		return err
-	}
-	pw2, err := readPassword("confirm password: ")
-	if err != nil {
-		return err
-	}
-	if pw != pw2 {
-		return errors.New("passwords do not match")
-	}
-	if err := mgr.ChangePassword(context.Background(), u.ID, pw); err != nil {
-		return err
-	}
-	fmt.Println("password updated")
-	return nil
-}
-
-type stringList []string
-
-func (s *stringList) String() string { return strings.Join(*s, ",") }
-func (s *stringList) Set(v string) error {
-	*s = append(*s, v)
-	return nil
-}
-
-func cmdTokenCreate(args []string) error {
-	cfg, fs := configFlags("token create")
-	name := fs.String("name", "", "token name")
-	var grants stringList
-	fs.Var(&grants, "grant", "project:access (repeatable), e.g. demo:write")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if strings.TrimSpace(*name) == "" || len(grants) == 0 {
-		return errors.New("--name and at least one --grant project:access are required")
-	}
-	lock, err := store.AcquireLock(cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	st, err := store.Open(cfg.DBPath())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	gmap := map[string]string{}
-	for _, g := range grants {
-		slug, access, ok := strings.Cut(g, ":")
-		if !ok || (access != model.AccessRead && access != model.AccessWrite) {
-			return fmt.Errorf("invalid grant %q; use project:read or project:write", g)
-		}
-		var id string
-		err := st.DB.QueryRow(`SELECT id FROM projects WHERE slug = ?`, strings.TrimSpace(slug)).Scan(&id)
-		if err != nil {
-			return fmt.Errorf("project %q: %w", slug, err)
-		}
-		gmap[id] = access
-	}
-	plain, tok, err := auth.New(st, cfg.SessionTTL).CreateToken(context.Background(), *name, gmap)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("token (shown once): %s\nid: %s\n", plain, tok.ID)
-	return nil
-}
-
-func cmdTokenList(args []string) error {
-	cfg, fs := configFlags("token list")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	lock, err := store.AcquireLock(cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	st, err := store.Open(cfg.DBPath())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	tokens, err := auth.New(st, cfg.SessionTTL).ListTokens(context.Background())
-	if err != nil {
-		return err
-	}
-	sort.Slice(tokens, func(i, j int) bool { return tokens[i].Name < tokens[j].Name })
-	for _, t := range tokens {
-		status := "active"
-		if t.RevokedAt != nil {
-			status = "revoked"
-		}
-		var grants []string
-		for _, g := range t.Grants {
-			grants = append(grants, g.ProjectSlug+":"+g.Access)
-		}
-		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Prefix, status, strings.Join(grants, ","))
-	}
-	return nil
-}
-
-func cmdTokenRevoke(args []string) error {
-	cfg, fs := configFlags("token revoke")
-	id := fs.String("id", "", "token ID")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *id == "" {
-		return errors.New("--id is required")
-	}
-	lock, err := store.AcquireLock(cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	st, err := store.Open(cfg.DBPath())
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	if err := auth.New(st, cfg.SessionTTL).RevokeToken(context.Background(), *id); err != nil {
-		return err
-	}
-	fmt.Println("token revoked")
-	return nil
 }
 
 func cmdReindex(args []string) error {
@@ -538,8 +276,7 @@ func cmdProjectCreate(args []string) error {
 	}
 	defer st.Close()
 	svc := wiki.New(st, blobs, nil, wiki.Options{Logger: slog.Default()})
-	admin := model.Actor{Type: model.ActorAdmin, ID: "cli", Name: "cli", Admin: true}
-	p, err := svc.CreateProject(context.Background(), admin, *slug, *name, *description)
+	p, err := svc.CreateProject(context.Background(), *slug, *name, *description)
 	if err != nil {
 		return err
 	}
@@ -563,8 +300,7 @@ func cmdProjectList(args []string) error {
 	}
 	defer st.Close()
 	svc := wiki.New(st, blobs, nil, wiki.Options{Logger: slog.Default()})
-	admin := model.Actor{Type: model.ActorAdmin, ID: "cli", Name: "cli", Admin: true}
-	projects, err := svc.ListProjects(context.Background(), admin)
+	projects, err := svc.ListProjects(context.Background())
 	if err != nil {
 		return err
 	}
@@ -651,14 +387,13 @@ func cmdMCPStdio(args []string) error {
 	fs := flag.NewFlagSet("mcp-stdio", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	server := fs.String("server", os.Getenv("LLM_WIKI_SERVER"), "LLM Wiki base URL (env LLM_WIKI_SERVER)")
-	token := fs.String("token", os.Getenv("LLM_WIKI_TOKEN"), "API token (env LLM_WIKI_TOKEN)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *server == "" || *token == "" {
-		return errors.New("--server and --token (or LLM_WIKI_SERVER and LLM_WIKI_TOKEN) are required")
+	if *server == "" {
+		return errors.New("--server (or LLM_WIKI_SERVER) is required")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return mcpserver.RunStdioBridge(ctx, *server, *token)
+	return mcpserver.RunStdioBridge(ctx, *server)
 }

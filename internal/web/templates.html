@@ -4,7 +4,6 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="csrf-token" content="{{.CSRF}}">
   <title>{{.Title}} · LLM Wiki</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -14,12 +13,6 @@
   {{if .Project}}<a class="project-link" href="/p/{{.Project.Slug}}">{{.Project.Name}}</a>{{end}}
   <nav>
     <a href="/">プロジェクト</a>
-    <a href="/tokens">トークン</a>
-    <a href="/account">{{.User.Username}}</a>
-    <form method="post" action="/logout" class="inline">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button type="submit" class="link-button">ログアウト</button>
-    </form>
   </nav>
 </header>
 <main>
@@ -30,35 +23,6 @@
 {{define "footer"}}
 </main>
 <script src="/static/app.js"></script>
-</body>
-</html>
-{{end}}
-
-{{define "login"}}
-<!doctype html>
-<html lang="ja">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ログイン · LLM Wiki</title>
-  <link rel="stylesheet" href="/static/style.css">
-</head>
-<body class="login-page">
-  <main class="login-card">
-    <h1>LLM Wiki</h1>
-    <p class="muted">エージェントと共有する知識ベース</p>
-    {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
-    {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
-    <form method="post" action="/login" class="stack">
-      <label>ユーザー名
-        <input name="username" value="{{.Username}}" autocomplete="username" required autofocus>
-      </label>
-      <label>パスワード
-        <input name="password" type="password" autocomplete="current-password" required>
-      </label>
-      <button type="submit">ログイン</button>
-    </form>
-  </main>
 </body>
 </html>
 {{end}}
@@ -92,7 +56,6 @@
   <section class="card">
     <h2>プロジェクトを作成</h2>
     <form method="post" action="/projects" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
       <label>slug
         <input name="slug" placeholder="my-project" required>
       </label>
@@ -256,7 +219,6 @@
       <a class="button" href="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/edit">編集</a>
     {{else}}
       <form method="post" action="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/restore" class="inline">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="expected_revision" value="{{.Detail.Page.Revision}}">
         <button type="submit">復元</button>
       </form>
@@ -316,7 +278,6 @@
     <section class="card danger-zone">
       <h2>削除</h2>
       <form method="post" action="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/delete" class="stack">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="expected_revision" value="{{.Detail.Page.Revision}}">
         <label>理由
           <input name="reason" required placeholder="削除の理由">
@@ -349,7 +310,6 @@
 </section>
 {{end}}
 <form method="post" action="{{.Action}}" class="card stack" id="page-form">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="project" value="{{.Project.Slug}}">
   {{if eq .Mode "edit"}}<input type="hidden" name="expected_revision" value="{{.Form.expected_revision}}">{{end}}
   <div class="grid two">
@@ -440,7 +400,6 @@
         <td>
           {{if and (ne $.Page.Status "deleted") (ne .Revision $.Page.Revision)}}
           <form method="post" action="/p/{{$.Project.Slug}}/pages/{{$.Page.Slug}}/revert" class="inline">
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <input type="hidden" name="target_revision" value="{{.Revision}}">
             <input type="hidden" name="expected_revision" value="{{$.Page.Revision}}">
             <button type="submit" class="secondary">この版に戻す</button>
@@ -486,7 +445,6 @@
     <h2>ソースを追加</h2>
     <p class="small muted">ソースは不変です。テキストは検索対象になります。バイナリは保存・ダウンロードのみです。</p>
     <form method="post" action="/p/{{.Project.Slug}}/sources" enctype="multipart/form-data" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
       <label>タイトル
         <input name="title" placeholder="省略時はファイル名">
       </label>
@@ -565,7 +523,6 @@
   <section class="card">
     <h2>ログを追記</h2>
     <form method="post" action="/p/{{.Project.Slug}}/log" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
       <label>種別
         <select name="kind">
           <option value="note">note</option>
@@ -629,7 +586,6 @@
   <section class="card">
     <h2>基本情報</h2>
     <form method="post" action="/p/{{.Project.Slug}}/settings" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
       <label>slug <input value="{{.Project.Slug}}" disabled></label>
       <label>名前 <input name="name" value="{{.Project.Name}}" required></label>
       <label>説明 <textarea name="description" rows="3">{{.Project.Description}}</textarea></label>
@@ -640,95 +596,11 @@
     <h2>スキーマ</h2>
     <p class="small muted">エージェントが最初に読む規約です。ページ種別、リンク、出典、ログ、ワークフローを記述します。</p>
     <form method="post" action="/p/{{.Project.Slug}}/schema" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
       <textarea name="schema" rows="24" class="mono">{{.Project.Schema}}</textarea>
       <button type="submit">スキーマを保存</button>
     </form>
   </section>
 </div>
-{{template "footer" .}}
-{{end}}
-
-{{define "tokens"}}
-{{template "header" .}}
-<div class="page-head">
-  <h1>エージェントトークン</h1>
-</div>
-{{if .NewToken}}
-<section class="card notice-card">
-  <h2>トークンを発行しました</h2>
-  <p>この値を今すぐコピーしてください。再表示はできません。</p>
-  <pre class="token-value">{{.NewToken}}</pre>
-</section>
-{{end}}
-<div class="grid two">
-  <section class="card">
-    <h2>発行済みトークン</h2>
-    {{if .Tokens}}
-      <table>
-        <thead><tr><th>名前</th><th>権限</th><th>作成</th><th>最終使用</th><th></th></tr></thead>
-        <tbody>
-        {{range .Tokens}}
-          <tr>
-            <td><strong>{{.Name}}</strong><div class="small muted">{{.Prefix}}…</div></td>
-            <td>
-              {{range .Grants}}<div class="small">{{.ProjectSlug}}: {{.Access}}</div>{{end}}
-            </td>
-            <td>{{fmtTime .CreatedAt}}</td>
-            <td>{{if .LastUsedAt}}{{fmtTime .LastUsedAt}}{{else}}—{{end}}</td>
-            <td>
-              {{if .RevokedAt}}<span class="badge error">失効</span>
-              {{else}}
-              <form method="post" action="/tokens/{{.ID}}/revoke" class="inline">
-                <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                <button type="submit" class="danger">失効</button>
-              </form>
-              {{end}}
-            </td>
-          </tr>
-        {{end}}
-        </tbody>
-      </table>
-    {{else}}
-      <p class="muted">トークンはまだありません。</p>
-    {{end}}
-  </section>
-  <section class="card">
-    <h2>トークンを発行</h2>
-    <form method="post" action="/tokens" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <label>名前 <input name="name" placeholder="agent-host-a" required></label>
-      <fieldset>
-        <legend>プロジェクト権限</legend>
-        {{range .Projects}}
-          <div class="grant-row">
-            <label class="checkbox"><input type="checkbox" name="grant_{{.ID}}" value="1"> {{.Name}} ({{.Slug}})</label>
-            <select name="access_{{.ID}}">
-              <option value="read">read</option>
-              <option value="write">write</option>
-            </select>
-          </div>
-        {{end}}
-      </fieldset>
-      <button type="submit">発行</button>
-    </form>
-  </section>
-</div>
-{{template "footer" .}}
-{{end}}
-
-{{define "account"}}
-{{template "header" .}}
-<div class="page-head"><h1>アカウント</h1></div>
-<section class="card narrow">
-  <h2>パスワード変更</h2>
-  <form method="post" action="/account/password" class="stack">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>新しいパスワード（8文字以上）<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
-    <label>確認<input type="password" name="password_confirm" required minlength="8" autocomplete="new-password"></label>
-    <button type="submit">変更</button>
-  </form>
-</section>
 {{template "footer" .}}
 {{end}}
 

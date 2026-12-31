@@ -11,17 +11,19 @@ import (
 	"github.com/mohemohe/llm-wiki/internal/wiki"
 )
 
-// Register adds the LLM Wiki tool set to an MCP server. The caller must place
-// the authenticated actor in the request context.
+// mcpActor attributes changes made through MCP tools in page history and logs.
+var mcpActor = model.Actor{Type: model.ActorAgent, ID: "mcp"}
+
+// Register adds the LLM Wiki tool set to an MCP server.
 func Register(server *mcp.Server, svc *wiki.Service) {
-	add(server, "wiki_list_projects", "List projects accessible to this token, with page/source/log counts.", true,
+	add(server, "wiki_list_projects", "List all projects with page/source/log counts.", true,
 		func(ctx context.Context, actor model.Actor, _ struct{}) (struct {
-			Projects []model.ProjectAccess `json:"projects"`
+			Projects []model.ProjectInfo `json:"projects"`
 		}, error) {
 			var out struct {
-				Projects []model.ProjectAccess `json:"projects"`
+				Projects []model.ProjectInfo `json:"projects"`
 			}
-			projects, err := svc.ListProjects(ctx, actor)
+			projects, err := svc.ListProjects(ctx)
 			if err != nil {
 				return out, err
 			}
@@ -29,14 +31,19 @@ func Register(server *mcp.Server, svc *wiki.Service) {
 			return out, nil
 		})
 
+	add(server, "wiki_create_project", "Create a project with the default schema. Check wiki_list_projects first; duplicate slugs fail.", false,
+		func(ctx context.Context, _ model.Actor, in createProjectIn) (model.Project, error) {
+			return svc.CreateProject(ctx, in.Slug, in.Name, in.Description)
+		})
+
 	add(server, "wiki_get_schema", "Read the project schema and conventions, including page types and ingest/query/lint workflows. Read this before writing to an unfamiliar project.", true,
 		func(ctx context.Context, actor model.Actor, in projectIn) (model.SchemaInfo, error) {
-			return svc.GetSchema(ctx, actor, in.Project)
+			return svc.GetSchema(ctx, in.Project)
 		})
 
 	add(server, "wiki_search", "Full-text search over pages and text sources in one project. Supports Japanese and English, quoted phrases, filters, and snippets. Use wiki_list_pages to browse without a query.", true,
 		func(ctx context.Context, actor model.Actor, in searchIn) (model.SearchResult, error) {
-			return svc.SearchWiki(ctx, actor, in.Project, model.SearchInput{
+			return svc.SearchWiki(ctx, in.Project, model.SearchInput{
 				Query: in.Query, Kind: in.Kind, Type: in.Type, Tags: in.Tags, Match: in.Match, Sort: in.Sort,
 				Limit: in.Limit, Offset: in.Offset,
 			})
@@ -44,34 +51,34 @@ func Register(server *mcp.Server, svc *wiki.Service) {
 
 	add(server, "wiki_list_pages", "List active pages in a project with summaries and tags. This is the structured index view; use wiki_get_page for bodies.", true,
 		func(ctx context.Context, actor model.Actor, in listPagesIn) (model.ListPagesResult, error) {
-			return svc.ListPages(ctx, actor, in.Project, model.ListPagesInput{
+			return svc.ListPages(ctx, in.Project, model.ListPagesInput{
 				Type: in.Type, Tag: in.Tag, Sort: in.Sort, Limit: in.Limit, Offset: in.Offset,
 			})
 		})
 
 	add(server, "wiki_get_page", "Get a page by ID or current/old slug: body, metadata, revision, sources, outgoing links and backlinks. Optionally fetch a historical revision.", true,
 		func(ctx context.Context, actor model.Actor, in getPageIn) (model.PageDetail, error) {
-			return svc.GetPage(ctx, actor, in.Project, in.Ref, in.Revision)
+			return svc.GetPage(ctx, in.Project, in.Ref, in.Revision)
 		})
 
 	add(server, "wiki_get_source", "Get an immutable raw source's metadata and UTF-8 text. Use offset/limit to read large text sources; binary sources return metadata only.", true,
 		func(ctx context.Context, actor model.Actor, in getSourceIn) (model.SourceContent, error) {
-			return svc.GetSource(ctx, actor, in.Project, in.ID, in.Offset, in.Limit)
+			return svc.GetSource(ctx, in.Project, in.ID, in.Offset, in.Limit)
 		})
 
 	add(server, "wiki_history", "List a page's revisions, optionally with a line diff between two revisions.", true,
 		func(ctx context.Context, actor model.Actor, in historyIn) (model.HistoryResult, error) {
-			return svc.History(ctx, actor, in.Project, in.Ref, in.DiffFrom, in.DiffTo)
+			return svc.History(ctx, in.Project, in.Ref, in.DiffFrom, in.DiffTo)
 		})
 
 	add(server, "wiki_read_log", "Read the append-only project log (ingest/query/lint/edit/note) newest first.", true,
 		func(ctx context.Context, actor model.Actor, in readLogIn) (model.LogListResult, error) {
-			return svc.ReadLog(ctx, actor, in.Project, in.Kind, in.Limit, in.Offset)
+			return svc.ReadLog(ctx, in.Project, in.Kind, in.Limit, in.Offset)
 		})
 
 	add(server, "wiki_lint", "Run deterministic wiki health checks: unresolved/deleted links, orphan pages, missing summaries/sources, unreferenced sources, stale pages.", true,
 		func(ctx context.Context, actor model.Actor, in projectIn) (model.LintReport, error) {
-			return svc.Lint(ctx, actor, in.Project)
+			return svc.Lint(ctx, in.Project)
 		})
 
 	add(server, "wiki_create_page", "Create a page. Slug is generated from the title when omitted; explicit duplicate slugs fail. Returns the new page and revision.", false,
@@ -151,11 +158,7 @@ func add[In, Out any](server *mcp.Server, name, description string, readOnly boo
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var zero Out
-		actor, ok := model.ActorFromContext(ctx)
-		if !ok {
-			return nil, zero, toolError(model.ErrUnauthenticated(""))
-		}
-		out, err := fn(ctx, actor, in)
+		out, err := fn(ctx, mcpActor, in)
 		if err != nil {
 			return nil, zero, toolError(err)
 		}
@@ -170,6 +173,12 @@ func toolError(err error) error {
 	}
 	b, _ := json.Marshal(me)
 	return errors.New(string(b))
+}
+
+type createProjectIn struct {
+	Slug        string `json:"slug" jsonschema:"unique project slug"`
+	Name        string `json:"name" jsonschema:"display name"`
+	Description string `json:"description,omitempty" jsonschema:"what the project covers"`
 }
 
 type projectIn struct {
@@ -280,8 +289,8 @@ type batchOpIn struct {
 }
 
 type batchIn struct {
-	Project    string         `json:"project" jsonschema:"project slug"`
-	Operations []batchOpIn    `json:"operations" jsonschema:"ordered page operations; all-or-nothing"`
+	Project    string          `json:"project" jsonschema:"project slug"`
+	Operations []batchOpIn     `json:"operations" jsonschema:"ordered page operations; all-or-nothing"`
 	Log        *model.LogInput `json:"log,omitempty" jsonschema:"optional log entry appended in the same transaction"`
 }
 

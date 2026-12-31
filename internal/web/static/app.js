@@ -2,8 +2,6 @@
   const body = document.getElementById("body");
   const preview = document.getElementById("preview");
   if (!body || !preview) return;
-  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
-  const csrf = csrfMeta ? csrfMeta.content : "";
   const projectInput = document.querySelector('#page-form input[name="project"]');
   const project = projectInput ? projectInput.value : "";
   let timer = null;
@@ -16,7 +14,6 @@
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
-          "X-CSRF-Token": csrf,
         },
         body: new URLSearchParams({ body: body.value, project: project }),
       });

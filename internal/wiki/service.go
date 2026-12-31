@@ -105,10 +105,7 @@ func unmarshalStrings(v string) []string {
 }
 
 func actorID(a model.Actor) string {
-	if a.ID != "" {
-		return a.ID
-	}
-	return a.Name
+	return a.ID
 }
 
 func (s *Service) loadProjectBySlug(ctx context.Context, q dbtx, slug string) (model.Project, error) {
@@ -143,22 +140,7 @@ func (s *Service) loadProjectByID(ctx context.Context, q dbtx, id string) (model
 	return p, nil
 }
 
-func (s *Service) authorizeProject(ctx context.Context, q dbtx, actor model.Actor, slug string, write bool) (model.Project, error) {
-	p, err := s.loadProjectBySlug(ctx, q, slug)
-	if err != nil {
-		return p, err
-	}
-	if write {
-		if !actor.CanWrite(p.ID) {
-			return p, model.ErrForbidden("write access to project " + p.Slug + " is required")
-		}
-	} else if !actor.CanRead(p.ID) {
-		return p, model.ErrForbidden("read access to project " + p.Slug + " is required")
-	}
-	return p, nil
-}
-
-func (s *Service) ListProjects(ctx context.Context, actor model.Actor) ([]model.ProjectAccess, error) {
+func (s *Service) ListProjects(ctx context.Context) ([]model.ProjectInfo, error) {
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT id, slug, name, description, schema_md, created_at, updated_at FROM projects ORDER BY slug`)
 	if err != nil {
 		return nil, err
@@ -173,39 +155,30 @@ func (s *Service) ListProjects(ctx context.Context, actor model.Actor) ([]model.
 		}
 		p.CreatedAt = parseTime(created)
 		p.UpdatedAt = parseTime(updated)
-		if actor.CanRead(p.ID) {
-			// List views intentionally omit the (potentially large) schema;
-			// use GetSchema or GetProject when the full document is needed.
-			p.Schema = ""
-			projects = append(projects, p)
-		}
+		// List views intentionally omit the (potentially large) schema;
+		// use GetSchema or GetProject when the full document is needed.
+		p.Schema = ""
+		projects = append(projects, p)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	out := make([]model.ProjectAccess, 0, len(projects))
+	out := make([]model.ProjectInfo, 0, len(projects))
 	for _, p := range projects {
-		access := "admin"
-		if !actor.Admin {
-			access = actor.Grants[p.ID]
-		}
 		var stats model.ProjectStats
 		_ = s.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages WHERE project_id = ? AND status = 'active'`, p.ID).Scan(&stats.Pages)
 		_ = s.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE project_id = ?`, p.ID).Scan(&stats.Sources)
 		_ = s.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM log_entries WHERE project_id = ?`, p.ID).Scan(&stats.LogEntries)
-		out = append(out, model.ProjectAccess{Project: p, Access: access, Stats: stats})
+		out = append(out, model.ProjectInfo{Project: p, Stats: stats})
 	}
 	return out, nil
 }
 
-func (s *Service) GetProject(ctx context.Context, actor model.Actor, slug string) (model.Project, error) {
-	return s.authorizeProject(ctx, s.Store.DB, actor, slug, false)
+func (s *Service) GetProject(ctx context.Context, slug string) (model.Project, error) {
+	return s.loadProjectBySlug(ctx, s.Store.DB, slug)
 }
 
-func (s *Service) CreateProject(ctx context.Context, actor model.Actor, slug, name, description string) (model.Project, error) {
-	if !actor.Admin {
-		return model.Project{}, model.ErrForbidden("only the administrator can create projects")
-	}
+func (s *Service) CreateProject(ctx context.Context, slug, name, description string) (model.Project, error) {
 	slug, err := model.NormalizeSlug(slug)
 	if err != nil {
 		return model.Project{}, model.ErrValidation("project slug: " + err.Error())
@@ -238,10 +211,7 @@ func (s *Service) CreateProject(ctx context.Context, actor model.Actor, slug, na
 	return p, err
 }
 
-func (s *Service) UpdateProject(ctx context.Context, actor model.Actor, slug, name, description string) (model.Project, error) {
-	if !actor.Admin {
-		return model.Project{}, model.ErrForbidden("only the administrator can update projects")
-	}
+func (s *Service) UpdateProject(ctx context.Context, slug, name, description string) (model.Project, error) {
 	p, err := s.loadProjectBySlug(ctx, s.Store.DB, slug)
 	if err != nil {
 		return p, err
@@ -261,10 +231,7 @@ func (s *Service) UpdateProject(ctx context.Context, actor model.Actor, slug, na
 	return p, err
 }
 
-func (s *Service) UpdateSchema(ctx context.Context, actor model.Actor, slug, schema string) error {
-	if !actor.Admin {
-		return model.ErrForbidden("only the administrator can edit the schema")
-	}
+func (s *Service) UpdateSchema(ctx context.Context, slug, schema string) error {
 	p, err := s.loadProjectBySlug(ctx, s.Store.DB, slug)
 	if err != nil {
 		return err
@@ -277,8 +244,8 @@ func (s *Service) UpdateSchema(ctx context.Context, actor model.Actor, slug, sch
 	return err
 }
 
-func (s *Service) GetSchema(ctx context.Context, actor model.Actor, projectSlug string) (model.SchemaInfo, error) {
-	p, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GetSchema(ctx context.Context, projectSlug string) (model.SchemaInfo, error) {
+	p, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.SchemaInfo{}, err
 	}
@@ -321,7 +288,7 @@ Wiki を読み、更新し、保守します。
 
 - ページは1つの主題に絞り、タイトルと summary を具体的にする。
 - 検索して既存ページを確認してから作成する。同じ主題のページがあれば更新する。
-- ページ間は ` + "`[[slug]]`" + ` または ` + "`[[slug|表示名]]`" + ` でリンクする。
+- ページ間は `+"`[[slug]]`"+` または `+"`[[slug|表示名]]`"+` でリンクする。
 - 事実・決定には生ソースを関連付け、根拠を示す。ソースは改変しない。
 - 秘密情報、認証情報、トークンを保存しない。
 - 更新は expected_revision を指定し、競合時は現在の内容を読んで統合する。

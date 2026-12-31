@@ -6,11 +6,8 @@ const (
 	StatusActive  = "active"
 	StatusDeleted = "deleted"
 
-	ActorAdmin = "admin"
-	ActorToken = "token"
-
-	AccessRead  = "read"
-	AccessWrite = "write"
+	ActorWeb   = "web"
+	ActorAgent = "agent"
 
 	KindPage   = "page"
 	KindSource = "source"
@@ -22,29 +19,10 @@ const (
 	LogNote   = "note"
 )
 
-// Actor identifies who is performing an operation. Admin actors can do
-// everything; token actors are limited to the projects in Grants.
+// Actor records where a change came from in page history and logs.
 type Actor struct {
-	Type   string
-	ID     string
-	Name   string
-	Admin  bool
-	Grants map[string]string // project ID -> read|write
-}
-
-func (a Actor) CanRead(projectID string) bool {
-	if a.Admin {
-		return true
-	}
-	_, ok := a.Grants[projectID]
-	return ok
-}
-
-func (a Actor) CanWrite(projectID string) bool {
-	if a.Admin {
-		return true
-	}
-	return a.Grants[projectID] == AccessWrite
+	Type string
+	ID   string
 }
 
 type Project struct {
@@ -63,10 +41,9 @@ type ProjectStats struct {
 	LogEntries int `json:"log_entries"`
 }
 
-type ProjectAccess struct {
+type ProjectInfo struct {
 	Project
-	Access string       `json:"access"`
-	Stats  ProjectStats `json:"stats"`
+	Stats ProjectStats `json:"stats"`
 }
 
 type Page struct {
@@ -123,11 +100,11 @@ type Link struct {
 }
 
 type PageDetail struct {
-	Page       Page       `json:"page"`
-	Outgoing   []Link     `json:"outgoing_links"`
-	Backlinks  []PageRef  `json:"backlinks"`
-	Sources    []Source   `json:"sources"`
-	RevisionOf *int       `json:"requested_revision,omitempty"`
+	Page       Page      `json:"page"`
+	Outgoing   []Link    `json:"outgoing_links"`
+	Backlinks  []PageRef `json:"backlinks"`
+	Sources    []Source  `json:"sources"`
+	RevisionOf *int      `json:"requested_revision,omitempty"`
 }
 
 type Revision struct {
@@ -217,9 +194,9 @@ type LintFinding struct {
 }
 
 type LintReport struct {
-	ProjectSlug string         `json:"project"`
+	ProjectSlug string        `json:"project"`
 	Findings    []LintFinding `json:"findings"`
-	GeneratedAt time.Time      `json:"generated_at"`
+	GeneratedAt time.Time     `json:"generated_at"`
 }
 
 type SearchInput struct {

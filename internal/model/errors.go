@@ -7,15 +7,13 @@ import (
 )
 
 const (
-	CodeNotFound          = "not_found"
-	CodeRevisionConflict  = "revision_conflict"
-	CodeSlugConflict      = "slug_conflict"
-	CodeValidation        = "validation_error"
-	CodeForbidden         = "forbidden"
-	CodeUnauthenticated   = "unauthenticated"
-	CodeSourceTooLarge    = "source_too_large"
-	CodeIndexUnavailable  = "index_unavailable"
-	CodeInternal          = "internal_error"
+	CodeNotFound         = "not_found"
+	CodeRevisionConflict = "revision_conflict"
+	CodeSlugConflict     = "slug_conflict"
+	CodeValidation       = "validation_error"
+	CodeSourceTooLarge   = "source_too_large"
+	CodeIndexUnavailable = "index_unavailable"
+	CodeInternal         = "internal_error"
 )
 
 // Error is a structured application error with a stable code and HTTP status.
@@ -43,20 +41,6 @@ func ErrValidation(message string) *Error {
 
 func ErrNotFound(message string) *Error {
 	return NewError(CodeNotFound, message, http.StatusNotFound, nil)
-}
-
-func ErrForbidden(message string) *Error {
-	if message == "" {
-		message = "permission denied"
-	}
-	return NewError(CodeForbidden, message, http.StatusForbidden, nil)
-}
-
-func ErrUnauthenticated(message string) *Error {
-	if message == "" {
-		message = "authentication required"
-	}
-	return NewError(CodeUnauthenticated, message, http.StatusUnauthorized, nil)
 }
 
 func ErrSlugConflict(slug string) *Error {

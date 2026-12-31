@@ -74,7 +74,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .notice { background: #e8f4ff; border: 1px solid #b9d9f7; color: #124a7a; }
 .error { background: #fdecea; border: 1px solid #f5b5ae; color: #8a1c12; }
 .notice-card { border-color: #b9d9f7; background: #f5faff; }
-.token-value { background: #14202b; color: #e6eef7; padding: .8rem; border-radius: 8px; user-select: all; }
 .conflict { border-color: #f0c36d; background: #fffaf0; }
 .conflict-body { max-height: 360px; overflow: auto; background: #fff; padding: .7rem; border: 1px solid var(--border); }
 
@@ -101,7 +100,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .project-list li:last-child { border-bottom: 0; }
 .checkbox-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .3rem .8rem; }
 label.checkbox { flex-direction: row; align-items: center; gap: .4rem; }
-.grant-row { display: flex; gap: .5rem; align-items: center; justify-content: space-between; }
 fieldset { border: 1px solid var(--border); border-radius: 8px; padding: .7rem; }
 legend { font-size: .88rem; color: var(--muted); padding: 0 .3rem; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }

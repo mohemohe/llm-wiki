@@ -31,31 +31,30 @@ type frontmatter struct {
 // Run exports one project (or every project when projectSlug is empty) as a
 // read-only Markdown vault. The database remains the source of truth.
 func Run(ctx context.Context, svc *wiki.Service, outDir, projectSlug string) error {
-	admin := model.Actor{Type: model.ActorAdmin, ID: "export", Name: "export", Admin: true}
-	projects, err := svc.ListProjects(ctx, admin)
+	projects, err := svc.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
 	if projectSlug != "" {
-		p, err := svc.GetProject(ctx, admin, projectSlug)
+		p, err := svc.GetProject(ctx, projectSlug)
 		if err != nil {
 			return err
 		}
-		return exportProject(ctx, svc, admin, p, outDir)
+		return exportProject(ctx, svc, p, outDir)
 	}
 	for _, p := range projects {
-		full, err := svc.GetProject(ctx, admin, p.Slug)
+		full, err := svc.GetProject(ctx, p.Slug)
 		if err != nil {
 			return err
 		}
-		if err := exportProject(ctx, svc, admin, full, filepath.Join(outDir, p.Slug)); err != nil {
+		if err := exportProject(ctx, svc, full, filepath.Join(outDir, p.Slug)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func exportProject(ctx context.Context, svc *wiki.Service, actor model.Actor, project model.Project, outDir string) error {
+func exportProject(ctx context.Context, svc *wiki.Service, project model.Project, outDir string) error {
 	for _, dir := range []string{outDir, filepath.Join(outDir, "pages"), filepath.Join(outDir, "raw")} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return err
@@ -69,7 +68,7 @@ func exportProject(ctx context.Context, svc *wiki.Service, actor model.Actor, pr
 		if slug, ok := linkCache[t]; ok {
 			return slug
 		}
-		detail, err := svc.GetPage(ctx, actor, project.Slug, t, nil)
+		detail, err := svc.GetPage(ctx, project.Slug, t, nil)
 		if err != nil || detail.Page.Status != model.StatusActive {
 			linkCache[t] = ""
 			return ""
@@ -79,12 +78,12 @@ func exportProject(ctx context.Context, svc *wiki.Service, actor model.Actor, pr
 	}
 	offset := 0
 	for {
-		list, err := svc.ListPages(ctx, actor, project.Slug, model.ListPagesInput{Limit: 200, Offset: offset})
+		list, err := svc.ListPages(ctx, project.Slug, model.ListPagesInput{Limit: 200, Offset: offset})
 		if err != nil {
 			return err
 		}
 		for _, summary := range list.Pages {
-			detail, err := svc.GetPage(ctx, actor, project.Slug, summary.ID, nil)
+			detail, err := svc.GetPage(ctx, project.Slug, summary.ID, nil)
 			if err != nil {
 				return err
 			}
@@ -116,14 +115,14 @@ func exportProject(ctx context.Context, svc *wiki.Service, actor model.Actor, pr
 			break
 		}
 	}
-	index, err := svc.GenerateIndexMarkdown(ctx, actor, project.Slug)
+	index, err := svc.GenerateIndexMarkdown(ctx, project.Slug)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(outDir, "index.md"), []byte(index), 0o640); err != nil {
 		return err
 	}
-	logMD, err := svc.GenerateLogMarkdown(ctx, actor, project.Slug)
+	logMD, err := svc.GenerateLogMarkdown(ctx, project.Slug)
 	if err != nil {
 		return err
 	}
@@ -133,12 +132,12 @@ func exportProject(ctx context.Context, svc *wiki.Service, actor model.Actor, pr
 	if err := os.WriteFile(filepath.Join(outDir, "schema.md"), []byte(project.Schema), 0o640); err != nil {
 		return err
 	}
-	sources, err := svc.ListSources(ctx, actor, project.Slug)
+	sources, err := svc.ListSources(ctx, project.Slug)
 	if err != nil {
 		return err
 	}
 	for _, src := range sources {
-		_, data, err := svc.GetSourceBytes(ctx, actor, project.Slug, src.ID)
+		_, data, err := svc.GetSourceBytes(ctx, project.Slug, src.ID)
 		if err != nil {
 			return err
 		}

@@ -284,7 +284,7 @@ func enqueueOutbox(ctx context.Context, tx *sql.Tx, kind, entityID, projectID st
 }
 
 func (s *Service) CreatePage(ctx context.Context, actor model.Actor, projectSlug string, in model.CreatePageInput) (model.Page, error) {
-	p, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	p, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Page{}, err
 	}
@@ -391,7 +391,7 @@ func (s *Service) createPageTx(ctx context.Context, tx *sql.Tx, project model.Pr
 }
 
 func (s *Service) UpdatePage(ctx context.Context, actor model.Actor, projectSlug, ref string, expectedRevision int, in model.UpdatePageInput) (model.Page, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Page{}, err
 	}
@@ -417,6 +417,10 @@ func (s *Service) updatePageTx(ctx context.Context, tx *sql.Tx, project model.Pr
 	}
 	if page.Status == model.StatusDeleted {
 		return page, model.ErrValidation("page is deleted; restore it before updating")
+	}
+	// Load current tags and sources so that omitted fields stay unchanged.
+	if err := s.fillPage(ctx, tx, &page); err != nil {
+		return page, err
 	}
 	oldSlug := page.Slug
 	if in.Title != nil {
@@ -520,7 +524,7 @@ func (s *Service) snapshotForConflict(ctx context.Context, q dbtx, page model.Pa
 }
 
 func (s *Service) DeletePage(ctx context.Context, actor model.Actor, projectSlug, ref string, expectedRevision int, reason string) (model.Page, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Page{}, err
 	}
@@ -579,7 +583,7 @@ func (s *Service) deletePageTx(ctx context.Context, tx *sql.Tx, project model.Pr
 }
 
 func (s *Service) RestorePage(ctx context.Context, actor model.Actor, projectSlug, ref string, expectedRevision int) (model.Page, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Page{}, err
 	}
@@ -631,7 +635,7 @@ func (s *Service) RestorePage(ctx context.Context, actor model.Actor, projectSlu
 }
 
 func (s *Service) RevertToRevision(ctx context.Context, actor model.Actor, projectSlug, ref string, targetRevision, expectedRevision int) (model.Page, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.Page{}, err
 	}
@@ -685,8 +689,8 @@ func (s *Service) loadRevisionTx(ctx context.Context, q dbtx, pageID string, rev
 	return r, nil
 }
 
-func (s *Service) GetPage(ctx context.Context, actor model.Actor, projectSlug, ref string, revision *int) (model.PageDetail, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GetPage(ctx context.Context, projectSlug, ref string, revision *int) (model.PageDetail, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.PageDetail{}, err
 	}
@@ -814,8 +818,8 @@ func (s *Service) loadSourcesByIDs(ctx context.Context, project model.Project, i
 	return out
 }
 
-func (s *Service) ListPages(ctx context.Context, actor model.Actor, projectSlug string, in model.ListPagesInput) (model.ListPagesResult, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) ListPages(ctx context.Context, projectSlug string, in model.ListPagesInput) (model.ListPagesResult, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.ListPagesResult{}, err
 	}
@@ -894,8 +898,8 @@ func (s *Service) ListPages(ctx context.Context, actor model.Actor, projectSlug 
 	return model.ListPagesResult{Project: project.Slug, Pages: pages, Total: total, Limit: limit, Offset: offset}, nil
 }
 
-func (s *Service) History(ctx context.Context, actor model.Actor, projectSlug, ref string, diffFrom, diffTo int) (model.HistoryResult, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) History(ctx context.Context, projectSlug, ref string, diffFrom, diffTo int) (model.HistoryResult, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.HistoryResult{}, err
 	}

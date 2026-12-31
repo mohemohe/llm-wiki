@@ -20,7 +20,7 @@ func TestStdioBridgeForwardsTools(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.Command(bin, "mcp-stdio", "--server", env.ts.URL, "--token", env.token)
+	cmd := exec.Command(bin, "mcp-stdio", "--server", env.ts.URL)
 	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: "1.0.0"}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
@@ -28,7 +28,7 @@ func TestStdioBridgeForwardsTools(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 16 {
+	if err != nil || len(tools.Tools) != 17 {
 		t.Fatalf("list bridged tools: %v count=%d", err, len(tools.Tools))
 	}
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{

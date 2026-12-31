@@ -35,7 +35,7 @@ func validateLogInput(in model.LogInput) error {
 }
 
 func (s *Service) AppendLog(ctx context.Context, actor model.Actor, projectSlug string, in model.LogInput) (model.LogEntry, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, true)
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.LogEntry{}, err
 	}
@@ -104,8 +104,8 @@ func scanLog(sc rowScanner) (model.LogEntry, error) {
 	return e, nil
 }
 
-func (s *Service) ReadLog(ctx context.Context, actor model.Actor, projectSlug, kind string, limit, offset int) (model.LogListResult, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) ReadLog(ctx context.Context, projectSlug, kind string, limit, offset int) (model.LogListResult, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return model.LogListResult{}, err
 	}
@@ -152,8 +152,8 @@ func (s *Service) ReadLog(ctx context.Context, actor model.Actor, projectSlug, k
 	return model.LogListResult{Entries: entries, Total: total, Limit: limit, Offset: offset}, nil
 }
 
-func (s *Service) GenerateLogMarkdown(ctx context.Context, actor model.Actor, projectSlug string) (string, error) {
-	project, err := s.authorizeProject(ctx, s.Store.DB, actor, projectSlug, false)
+func (s *Service) GenerateLogMarkdown(ctx context.Context, projectSlug string) (string, error) {
+	project, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {
 		return "", err
 	}
