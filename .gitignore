@@ -1,0 +1,12 @@
+# Persistent data bind-mounted by Docker Compose
+/data/
+/bin/
+/llm-wiki
+/vault/
+/backup/
+.env
+*.db
+*.db-shm
+*.db-wal
+*.bleve/
+*.bleve.mapping-version
