@@ -1,0 +1,753 @@
+{{define "header"}}
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{.CSRF}}">
+  <title>{{.Title}} · LLM Wiki</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">LLM Wiki</a>
+  {{if .Project}}<a class="project-link" href="/p/{{.Project.Slug}}">{{.Project.Name}}</a>{{end}}
+  <nav>
+    <a href="/">プロジェクト</a>
+    <a href="/tokens">トークン</a>
+    <a href="/account">{{.User.Username}}</a>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="link-button">ログアウト</button>
+    </form>
+  </nav>
+</header>
+<main>
+  {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+{{end}}
+
+{{define "footer"}}
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
+{{end}}
+
+{{define "login"}}
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ログイン · LLM Wiki</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <h1>LLM Wiki</h1>
+    <p class="muted">エージェントと共有する知識ベース</p>
+    {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+    {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+    <form method="post" action="/login" class="stack">
+      <label>ユーザー名
+        <input name="username" value="{{.Username}}" autocomplete="username" required autofocus>
+      </label>
+      <label>パスワード
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit">ログイン</button>
+    </form>
+  </main>
+</body>
+</html>
+{{end}}
+
+{{define "dashboard"}}
+{{template "header" .}}
+<div class="page-head">
+  <div>
+    <h1>プロジェクト</h1>
+    <p class="muted">エージェントが共有する Wiki をプロジェクト単位で管理します。</p>
+  </div>
+</div>
+<div class="grid two">
+  <section class="card">
+    <h2>プロジェクト一覧</h2>
+    {{if .Projects}}
+      <ul class="project-list">
+      {{range .Projects}}
+        <li>
+          <a href="/p/{{.Slug}}"><strong>{{.Name}}</strong></a>
+          <span class="muted">/{{.Slug}}</span>
+          <div class="muted small">{{.Description}}</div>
+          <div class="small">ページ {{.Stats.Pages}} · ソース {{.Stats.Sources}} · ログ {{.Stats.LogEntries}}</div>
+        </li>
+      {{end}}
+      </ul>
+    {{else}}
+      <p class="muted">まだプロジェクトがありません。</p>
+    {{end}}
+  </section>
+  <section class="card">
+    <h2>プロジェクトを作成</h2>
+    <form method="post" action="/projects" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>slug
+        <input name="slug" placeholder="my-project" required>
+      </label>
+      <label>名前
+        <input name="name" placeholder="My Project" required>
+      </label>
+      <label>説明
+        <textarea name="description" rows="3"></textarea>
+      </label>
+      <button type="submit">作成</button>
+    </form>
+  </section>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "project"}}
+{{template "header" .}}
+<div class="page-head">
+  <div>
+    <h1>{{.Project.Name}}</h1>
+    <p class="muted">{{.Project.Description}}</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="/p/{{.Project.Slug}}/pages/new">新規ページ</a>
+    <a class="button secondary" href="/p/{{.Project.Slug}}/sources">ソース</a>
+    <a class="button secondary" href="/p/{{.Project.Slug}}/log">ログ</a>
+    <a class="button secondary" href="/p/{{.Project.Slug}}/lint">Lint</a>
+    <a class="button secondary" href="/p/{{.Project.Slug}}/settings">設定</a>
+  </div>
+</div>
+<section class="card search-card">
+  <form method="get" action="/p/{{.Project.Slug}}/search" class="row">
+    <input name="q" placeholder="日本語・英語で全文検索" required>
+    <select name="kind">
+      <option value="page">ページ</option>
+      <option value="source">ソース</option>
+    </select>
+    <button type="submit">検索</button>
+  </form>
+  <div class="small muted">ページ {{.PageCount}} · ソース {{.SourceCount}} · Lint 指摘 {{.FindingCount}}</div>
+</section>
+<div class="grid two">
+  <section class="card">
+    <h2>Index</h2>
+    {{if .Groups}}
+      {{range .Groups}}
+        <h3>{{.Type}}</h3>
+        <ul class="index-list">
+        {{range .Pages}}
+          <li>
+            <a href="/p/{{$.Project.Slug}}/pages/{{.Slug}}">{{.Title}}</a>
+            {{if .Summary}}<span class="muted"> — {{.Summary}}</span>{{end}}
+            <div class="small muted">
+              {{if .Tags}}tags: {{join .Tags ", "}} · {{end}}更新: {{fmtTime .UpdatedAt}}
+            </div>
+          </li>
+        {{end}}
+        </ul>
+      {{end}}
+    {{else}}
+      <p class="muted">ページがありません。<a href="/p/{{.Project.Slug}}/pages/new">最初のページを作成</a>。</p>
+    {{end}}
+  </section>
+  <div class="stack">
+    <section class="card">
+      <h2>最近のログ</h2>
+      {{if .Logs}}
+        {{range .Logs}}
+          <div class="log-item">
+            <span class="badge">{{.Kind}}</span>
+            <strong>{{.Title}}</strong>
+            <div class="small muted">{{fmtTime .CreatedAt}} · {{.ActorID}}</div>
+          </div>
+        {{end}}
+        <p><a href="/p/{{.Project.Slug}}/log">すべて見る</a></p>
+      {{else}}
+        <p class="muted">ログはまだありません。</p>
+      {{end}}
+    </section>
+    <section class="card">
+      <h2>Lint</h2>
+      {{if .LintFindings}}
+        <ul>
+        {{range .LintFindings}}
+          <li><span class="badge {{.Severity}}">{{.Rule}}</span> {{.Message}}{{if .PageSlug}} <a href="/p/{{$.Project.Slug}}/pages/{{.PageSlug}}">{{.PageSlug}}</a>{{end}}</li>
+        {{end}}
+        </ul>
+        <p><a href="/p/{{.Project.Slug}}/lint">Lint レポート</a></p>
+      {{else}}
+        <p class="muted">指摘はありません。</p>
+      {{end}}
+    </section>
+  </div>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "search"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>検索: {{.Query}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}">プロジェクトへ戻る</a>
+</div>
+<section class="card">
+  <form method="get" action="/p/{{.Project.Slug}}/search" class="row">
+    <input name="q" value="{{.Query}}" required>
+    <select name="kind">
+      <option value="page" {{if eq .Kind "page"}}selected{{end}}>ページ</option>
+      <option value="source" {{if eq .Kind "source"}}selected{{end}}>ソース</option>
+      <option value="" {{if eq .Kind ""}}selected{{end}}>両方</option>
+    </select>
+    <button type="submit">検索</button>
+  </form>
+  <p class="muted small">{{.Result.Total}} 件中 {{len .Result.Hits}} 件を表示</p>
+  {{if .Result.Hits}}
+    <div class="search-results">
+    {{range .Result.Hits}}
+      <article class="search-hit">
+        <h3>
+          {{if eq .Kind "page"}}
+            <a href="/p/{{$.Project.Slug}}/pages/{{.Slug}}">{{.Title}}</a>
+          {{else}}
+            <a href="/p/{{$.Project.Slug}}/sources/{{.ID}}">{{.Title}}</a>
+          {{end}}
+          <span class="badge">{{.Kind}}</span>
+        </h3>
+        {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+        {{if .Snippet}}<p class="snippet">{{highlight .Snippet $.Query}}</p>{{end}}
+        <div class="small muted">{{if .Type}}type: {{.Type}} · {{end}}{{if .Tags}}tags: {{join .Tags ", "}} · {{end}}更新: {{fmtTime .UpdatedAt}}</div>
+      </article>
+    {{end}}
+    </div>
+    <div class="row">
+      {{if .PrevURL}}<a class="button secondary" href="{{.PrevURL}}">前の50件</a>{{end}}
+      {{if .NextURL}}<a class="button secondary" href="{{.NextURL}}">次の50件</a>{{end}}
+    </div>
+  {{else}}
+    <p class="muted">該当する結果はありません。</p>
+  {{end}}
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "page_view"}}
+{{template "header" .}}
+<div class="page-head">
+  <div>
+    <h1>{{.Detail.Page.Title}}</h1>
+    <div class="meta-line">
+      <span class="badge">{{.Detail.Page.Type}}</span>
+      <span class="muted">/{{.Detail.Page.ProjectSlug}}/{{.Detail.Page.Slug}}</span>
+      <span class="muted">rev {{.Detail.Page.Revision}}</span>
+      {{if eq .Detail.Page.Status "deleted"}}<span class="badge error">削除済み</span>{{end}}
+    </div>
+    {{if .Detail.Page.Summary}}<p class="summary">{{.Detail.Page.Summary}}</p>{{end}}
+    {{if .Detail.Page.Tags}}<div class="tags">{{range .Detail.Page.Tags}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}
+  </div>
+  <div class="actions">
+    {{if ne .Detail.Page.Status "deleted"}}
+      <a class="button" href="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/edit">編集</a>
+    {{else}}
+      <form method="post" action="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/restore" class="inline">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="expected_revision" value="{{.Detail.Page.Revision}}">
+        <button type="submit">復元</button>
+      </form>
+    {{end}}
+    <a class="button secondary" href="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/history">履歴</a>
+  </div>
+</div>
+<div class="grid page-grid">
+  <article class="card markdown-body">
+    {{.HTML}}
+  </article>
+  <aside class="stack">
+    <section class="card">
+      <h2>出典</h2>
+      {{if .Detail.Sources}}
+        <ul>
+        {{range .Detail.Sources}}
+          <li><a href="/p/{{$.Project.Slug}}/sources/{{.ID}}">{{.Title}}</a> <span class="muted small">{{.MediaType}}</span></li>
+        {{end}}
+        </ul>
+      {{else}}
+        <p class="muted small">関連付けられた生ソースはありません。</p>
+      {{end}}
+    </section>
+    <section class="card">
+      <h2>バックリンク</h2>
+      {{if .Detail.Backlinks}}
+        <ul>
+        {{range .Detail.Backlinks}}
+          <li><a href="/p/{{$.Project.Slug}}/pages/{{.Slug}}">{{.Title}}</a></li>
+        {{end}}
+        </ul>
+      {{else}}
+        <p class="muted small">バックリンクはありません。</p>
+      {{end}}
+    </section>
+    <section class="card">
+      <h2>リンク</h2>
+      {{if .Detail.Outgoing}}
+        <ul>
+        {{range .Detail.Outgoing}}
+          <li>
+            {{if .Resolved}}
+              <a href="/p/{{$.Project.Slug}}/pages/{{.PageSlug}}">{{.Label}}</a>
+              {{if eq .Status "deleted"}}<span class="badge error">削除済み</span>{{end}}
+            {{else}}
+              <span class="unresolved">{{.Label}}</span> <span class="badge warning">未解決</span>
+            {{end}}
+          </li>
+        {{end}}
+        </ul>
+      {{else}}
+        <p class="muted small">リンクはありません。</p>
+      {{end}}
+    </section>
+    {{if ne .Detail.Page.Status "deleted"}}
+    <section class="card danger-zone">
+      <h2>削除</h2>
+      <form method="post" action="/p/{{.Detail.Page.ProjectSlug}}/pages/{{.Detail.Page.Slug}}/delete" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="expected_revision" value="{{.Detail.Page.Revision}}">
+        <label>理由
+          <input name="reason" required placeholder="削除の理由">
+        </label>
+        <button type="submit" class="danger">論理削除</button>
+      </form>
+    </section>
+    {{end}}
+    <section class="card">
+      <div class="small muted">作成: {{fmtTime .Detail.Page.CreatedAt}} ({{.Detail.Page.CreatedByType}}:{{.Detail.Page.CreatedByID}})<br>更新: {{fmtTime .Detail.Page.UpdatedAt}} ({{.Detail.Page.UpdatedByType}}:{{.Detail.Page.UpdatedByID}})</div>
+    </section>
+  </aside>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "page_form"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>{{if eq .Mode "new"}}新規ページ{{else}}編集: {{.Page.Title}}{{end}}</h1>
+  <a class="button secondary" href="{{if eq .Mode "new"}}/p/{{.Project.Slug}}{{else}}/p/{{.Project.Slug}}/pages/{{.Page.Slug}}{{end}}">戻る</a>
+</div>
+{{if .Conflict}}
+<section class="card conflict">
+  <h2>競合が発生しました</h2>
+  <p>このページは別の操作で更新されています（現在のリビジョン: {{.Conflict.Revision}}）。下の現在の内容を確認し、必要ならコピーしてから再保存してください。</p>
+  {{if .ConflictDiff}}<details open><summary>現在の内容 → あなたの編集内容</summary><pre class="diff">{{.ConflictDiff}}</pre></details>{{end}}
+  <pre class="conflict-body">{{.Conflict.Body}}</pre>
+  <p class="small muted">現在のタイトル: {{.Conflict.Title}}</p>
+</section>
+{{end}}
+<form method="post" action="{{.Action}}" class="card stack" id="page-form">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="project" value="{{.Project.Slug}}">
+  {{if eq .Mode "edit"}}<input type="hidden" name="expected_revision" value="{{.Form.expected_revision}}">{{end}}
+  <div class="grid two">
+    <label>タイトル
+      <input name="title" value="{{.Form.title}}" required>
+    </label>
+    <label>slug（省略時はタイトルから生成）
+      <input name="slug" value="{{.Form.slug}}" placeholder="my-page">
+    </label>
+    <label>type
+      <input name="type" value="{{.Form.type}}" list="type-list" placeholder="note">
+      <datalist id="type-list">
+        <option value="overview"><option value="decision"><option value="fact"><option value="preference">
+        <option value="runbook"><option value="entity"><option value="concept"><option value="source-summary">
+        <option value="synthesis"><option value="note">
+      </datalist>
+    </label>
+    <label>タグ（カンマ区切り）
+      <input name="tags" value="{{.Form.tags}}">
+    </label>
+  </div>
+  <label>summary（一行要約）
+    <input name="summary" value="{{.Form.summary}}">
+  </label>
+  <label>本文（Markdown。内部リンクは [[slug]] または [[slug|表示名]]）
+    <textarea name="body" id="body" rows="22" required>{{.Form.body}}</textarea>
+  </label>
+  <div>
+    <div class="small muted">プレビュー</div>
+    <div id="preview" class="preview markdown-body"></div>
+  </div>
+  <fieldset>
+    <legend>出典ソース</legend>
+    {{if .Sources}}
+      <div class="checkbox-grid">
+      {{range .Sources}}
+        <label class="checkbox"><input type="checkbox" name="source_ids" value="{{.ID}}" {{if index $.SelectedSources .ID}}checked{{end}}> {{.Title}}</label>
+      {{end}}
+      </div>
+    {{else}}
+      <p class="muted small">ソースがありません。<a href="/p/{{.Project.Slug}}/sources">ソースを追加</a></p>
+    {{end}}
+  </fieldset>
+  <label>変更メモ
+    <input name="change_note" value="{{.Form.change_note}}" placeholder="何を変更したか">
+  </label>
+  <div class="actions">
+    <button type="submit">{{if eq .Mode "new"}}作成{{else}}保存{{end}}</button>
+  </div>
+</form>
+{{template "footer" .}}
+{{end}}
+
+{{define "history"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>履歴: {{.Page.Title}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}/pages/{{.Page.Slug}}">ページへ戻る</a>
+</div>
+<section class="card">
+  <form method="get" class="row">
+    <label class="inline-label">比較元
+      <select name="from">
+        {{range .History.Entries}}<option value="{{.Revision}}" {{if eq .Revision $.From}}selected{{end}}>rev {{.Revision}} · {{fmtTime .CreatedAt}}</option>{{end}}
+      </select>
+    </label>
+    <label class="inline-label">比較先
+      <select name="to">
+        {{range .History.Entries}}<option value="{{.Revision}}" {{if eq .Revision $.To}}selected{{end}}>rev {{.Revision}} · {{fmtTime .CreatedAt}}</option>{{end}}
+      </select>
+    </label>
+    <button type="submit">差分を表示</button>
+  </form>
+  {{if .History.Diff}}<pre class="diff">{{.History.Diff}}</pre>{{end}}
+</section>
+<section class="card">
+  <h2>リビジョン</h2>
+  <table>
+    <thead><tr><th>rev</th><th>日時</th><th>操作者</th><th>状態</th><th>メモ</th><th></th></tr></thead>
+    <tbody>
+    {{range .History.Entries}}
+      <tr>
+        <td>{{.Revision}}</td>
+        <td>{{fmtTime .CreatedAt}}</td>
+        <td>{{.ActorType}}:{{.ActorID}}</td>
+        <td>{{.Status}}</td>
+        <td>{{.ChangeNote}}</td>
+        <td>
+          {{if and (ne $.Page.Status "deleted") (ne .Revision $.Page.Revision)}}
+          <form method="post" action="/p/{{$.Project.Slug}}/pages/{{$.Page.Slug}}/revert" class="inline">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="target_revision" value="{{.Revision}}">
+            <input type="hidden" name="expected_revision" value="{{$.Page.Revision}}">
+            <button type="submit" class="secondary">この版に戻す</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "sources"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>ソース: {{.Project.Name}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}">プロジェクトへ戻る</a>
+</div>
+<div class="grid two">
+  <section class="card">
+    <h2>生ソース</h2>
+    {{if .Sources}}
+      <table>
+        <thead><tr><th>タイトル</th><th>種別</th><th>サイズ</th><th>追加日</th></tr></thead>
+        <tbody>
+        {{range .Sources}}
+          <tr>
+            <td><a href="/p/{{$.Project.Slug}}/sources/{{.ID}}">{{.Title}}</a></td>
+            <td>{{.MediaType}}{{if .IsText}} <span class="badge">text</span>{{end}}</td>
+            <td>{{.Size}} B</td>
+            <td>{{fmtTime .CreatedAt}}</td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    {{else}}
+      <p class="muted">ソースはまだありません。</p>
+    {{end}}
+  </section>
+  <section class="card">
+    <h2>ソースを追加</h2>
+    <p class="small muted">ソースは不変です。テキストは検索対象になります。バイナリは保存・ダウンロードのみです。</p>
+    <form method="post" action="/p/{{.Project.Slug}}/sources" enctype="multipart/form-data" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>タイトル
+        <input name="title" placeholder="省略時はファイル名">
+      </label>
+      <label>ファイル
+        <input type="file" name="file">
+      </label>
+      <label>またはテキスト
+        <textarea name="content" rows="8" placeholder="UTF-8 のテキストを貼り付け"></textarea>
+      </label>
+      <div class="grid two">
+        <label>メディアタイプ
+          <input name="media_type" placeholder="text/markdown">
+        </label>
+        <label>URI
+          <input name="uri" placeholder="https://...">
+        </label>
+      </div>
+      <button type="submit">追加</button>
+    </form>
+  </section>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "source_view"}}
+{{template "header" .}}
+<div class="page-head">
+  <div>
+    <h1>{{.Source.Title}}</h1>
+    <div class="meta-line">
+      <span class="badge">{{.Source.MediaType}}</span>
+      <span class="muted">{{.Source.Size}} B</span>
+      <span class="muted">SHA-256 {{.Source.SHA256}}</span>
+    </div>
+    {{if .Source.URI}}<p class="small"><a href="{{.Source.URI}}" rel="noreferrer noopener" target="_blank">{{.Source.URI}}</a></p>{{end}}
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="/p/{{.Project.Slug}}/sources">ソース一覧</a>
+    <a class="button" href="/p/{{.Project.Slug}}/sources/{{.Source.ID}}/download">ダウンロード</a>
+  </div>
+</div>
+<section class="card">
+  {{if .Source.IsText}}
+    {{if .Truncated}}<p class="muted small">先頭のみ表示しています。全文はダウンロードしてください。</p>{{end}}
+    <pre class="source-content">{{.Content}}</pre>
+  {{else}}
+    <p class="muted">バイナリソースです。ダウンロードして閲覧してください。</p>
+  {{end}}
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "log"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>ログ: {{.Project.Name}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}">プロジェクトへ戻る</a>
+</div>
+<div class="grid two">
+  <section class="card">
+    <h2>タイムライン</h2>
+    {{if .Logs}}
+      {{range .Logs}}
+        <article class="log-entry">
+          <div><span class="badge">{{.Kind}}</span> <strong>{{.Title}}</strong></div>
+          <div class="small muted">{{fmtTime .CreatedAt}} · {{.ActorType}}:{{.ActorID}}</div>
+          {{if .Body}}<div class="log-body">{{.Body}}</div>{{end}}
+          {{if .PageRefs}}<div class="small muted">pages: {{join .PageRefs ", "}}</div>{{end}}
+          {{if .SourceRefs}}<div class="small muted">sources: {{join .SourceRefs ", "}}</div>{{end}}
+        </article>
+    {{end}}
+  {{else}}
+      <p class="muted">ログはまだありません。</p>
+    {{end}}
+  </section>
+  <section class="card">
+    <h2>ログを追記</h2>
+    <form method="post" action="/p/{{.Project.Slug}}/log" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>種別
+        <select name="kind">
+          <option value="note">note</option>
+          <option value="ingest">ingest</option>
+          <option value="query">query</option>
+          <option value="lint">lint</option>
+          <option value="edit">edit</option>
+        </select>
+      </label>
+      <label>タイトル<input name="title" required></label>
+      <label>本文<textarea name="body" rows="5"></textarea></label>
+      <label>関連ページ（カンマ区切り）<input name="page_refs"></label>
+      <label>関連ソース ID（カンマ区切り）<input name="source_refs"></label>
+      <button type="submit">追記</button>
+    </form>
+  </section>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "lint"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>Lint: {{.Project.Name}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}">プロジェクトへ戻る</a>
+</div>
+<section class="card">
+  {{if .Report.Findings}}
+    <table>
+      <thead><tr><th>ルール</th><th>重要度</th><th>内容</th><th>対象</th></tr></thead>
+      <tbody>
+      {{range .Report.Findings}}
+        <tr>
+          <td><code>{{.Rule}}</code></td>
+          <td><span class="badge {{.Severity}}">{{.Severity}}</span></td>
+          <td>{{.Message}}</td>
+          <td>
+            {{if .PageSlug}}<a href="/p/{{$.Project.Slug}}/pages/{{.PageSlug}}">{{.PageSlug}}</a>{{end}}
+            {{if .SourceID}}<a href="/p/{{$.Project.Slug}}/sources/{{.SourceID}}">{{.SourceID}}</a>{{end}}
+            {{if and (not .PageSlug) (not .SourceID)}}{{.Target}}{{end}}
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  {{else}}
+    <p class="muted">指摘はありません。</p>
+  {{end}}
+  <p class="small muted">生成: {{fmtTime .Report.GeneratedAt}}。矛盾や古い主張の確認はエージェントが行います。</p>
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "settings"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>設定: {{.Project.Name}}</h1>
+  <a class="button secondary" href="/p/{{.Project.Slug}}">プロジェクトへ戻る</a>
+</div>
+<div class="grid two">
+  <section class="card">
+    <h2>基本情報</h2>
+    <form method="post" action="/p/{{.Project.Slug}}/settings" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>slug <input value="{{.Project.Slug}}" disabled></label>
+      <label>名前 <input name="name" value="{{.Project.Name}}" required></label>
+      <label>説明 <textarea name="description" rows="3">{{.Project.Description}}</textarea></label>
+      <button type="submit">保存</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>スキーマ</h2>
+    <p class="small muted">エージェントが最初に読む規約です。ページ種別、リンク、出典、ログ、ワークフローを記述します。</p>
+    <form method="post" action="/p/{{.Project.Slug}}/schema" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <textarea name="schema" rows="24" class="mono">{{.Project.Schema}}</textarea>
+      <button type="submit">スキーマを保存</button>
+    </form>
+  </section>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "tokens"}}
+{{template "header" .}}
+<div class="page-head">
+  <h1>エージェントトークン</h1>
+</div>
+{{if .NewToken}}
+<section class="card notice-card">
+  <h2>トークンを発行しました</h2>
+  <p>この値を今すぐコピーしてください。再表示はできません。</p>
+  <pre class="token-value">{{.NewToken}}</pre>
+</section>
+{{end}}
+<div class="grid two">
+  <section class="card">
+    <h2>発行済みトークン</h2>
+    {{if .Tokens}}
+      <table>
+        <thead><tr><th>名前</th><th>権限</th><th>作成</th><th>最終使用</th><th></th></tr></thead>
+        <tbody>
+        {{range .Tokens}}
+          <tr>
+            <td><strong>{{.Name}}</strong><div class="small muted">{{.Prefix}}…</div></td>
+            <td>
+              {{range .Grants}}<div class="small">{{.ProjectSlug}}: {{.Access}}</div>{{end}}
+            </td>
+            <td>{{fmtTime .CreatedAt}}</td>
+            <td>{{if .LastUsedAt}}{{fmtTime .LastUsedAt}}{{else}}—{{end}}</td>
+            <td>
+              {{if .RevokedAt}}<span class="badge error">失効</span>
+              {{else}}
+              <form method="post" action="/tokens/{{.ID}}/revoke" class="inline">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <button type="submit" class="danger">失効</button>
+              </form>
+              {{end}}
+            </td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    {{else}}
+      <p class="muted">トークンはまだありません。</p>
+    {{end}}
+  </section>
+  <section class="card">
+    <h2>トークンを発行</h2>
+    <form method="post" action="/tokens" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>名前 <input name="name" placeholder="agent-host-a" required></label>
+      <fieldset>
+        <legend>プロジェクト権限</legend>
+        {{range .Projects}}
+          <div class="grant-row">
+            <label class="checkbox"><input type="checkbox" name="grant_{{.ID}}" value="1"> {{.Name}} ({{.Slug}})</label>
+            <select name="access_{{.ID}}">
+              <option value="read">read</option>
+              <option value="write">write</option>
+            </select>
+          </div>
+        {{end}}
+      </fieldset>
+      <button type="submit">発行</button>
+    </form>
+  </section>
+</div>
+{{template "footer" .}}
+{{end}}
+
+{{define "account"}}
+{{template "header" .}}
+<div class="page-head"><h1>アカウント</h1></div>
+<section class="card narrow">
+  <h2>パスワード変更</h2>
+  <form method="post" action="/account/password" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>新しいパスワード（8文字以上）<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+    <label>確認<input type="password" name="password_confirm" required minlength="8" autocomplete="new-password"></label>
+    <button type="submit">変更</button>
+  </form>
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "not_found"}}
+{{template "header" .}}
+<div class="page-head"><h1>ページが見つかりません</h1></div>
+<section class="card">
+  <p><code>{{.Ref}}</code> というページは存在しません。</p>
+  <p><a class="button" href="{{.NewPageURL}}">この slug でページを作成</a></p>
+</section>
+{{template "footer" .}}
+{{end}}
+
+{{define "error"}}
+{{template "header" .}}
+<div class="page-head"><h1>エラー</h1></div>
+<section class="card">
+  <p class="error">{{.ErrorMessage}}</p>
+  <p><a href="/">プロジェクト一覧へ戻る</a></p>
+</section>
+{{template "footer" .}}
+{{end}}
