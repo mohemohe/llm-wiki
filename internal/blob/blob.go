@@ -76,6 +76,18 @@ func (s *Store) Exists(sha string) bool {
 	return err == nil
 }
 
+// Delete removes a blob. Missing blobs are treated as already deleted.
+func (s *Store) Delete(sha string) error {
+	if !validSHA(sha) {
+		return fmt.Errorf("invalid sha256")
+	}
+	err := os.Remove(s.Path(sha))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s *Store) Path(sha string) string {
 	if len(sha) < 2 {
 		return filepath.Join(s.dir, sha)

@@ -432,3 +432,107 @@ func TestBatchUpdateDeleteAndLog(t *testing.T) {
 		t.Fatalf("failed batch must not change page: %+v", after.Page)
 	}
 }
+
+func TestDeleteProjectRemovesAllDataAndUnusedBlobs(t *testing.T) {
+	ctx := context.Background()
+	svc, actor, _ := newTestService(t)
+	demo, err := svc.GetProject(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := svc.AddSource(ctx, actor, "demo", model.AddSourceInput{
+		Title: "Shared source", Content: "shared content for deletion",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePage(ctx, actor, "demo", model.CreatePageInput{
+		Title: "Page with source", Body: "See [[other]]", Tags: []string{"tag"},
+		SourceIDs: []string{src.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePage(ctx, actor, "demo", model.CreatePageInput{
+		Title: "Other", Body: "other page",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AppendLog(ctx, actor, "demo", model.LogInput{
+		Kind: model.LogNote, Title: "note", PageRefs: []string{"page-with-source"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.CreateProject(ctx, "keep", "Keep", ""); err != nil {
+		t.Fatal(err)
+	}
+	keepSrc, err := svc.AddSource(ctx, actor, "keep", model.AddSourceInput{
+		Title: "Same content", Content: "shared content for deletion",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keepSrc.SHA256 != src.SHA256 {
+		t.Fatalf("expected content-addressed blob to be shared")
+	}
+	if _, err := svc.CreatePage(ctx, actor, "keep", model.CreatePageInput{
+		Title: "Keep page", Body: "keep body",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.DeleteProject(ctx, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GetProject(ctx, "demo"); err == nil {
+		t.Fatal("deleted project must not be found")
+	}
+	projects, err := svc.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || projects[0].Slug != "keep" {
+		t.Fatalf("unexpected projects after delete: %+v", projects)
+	}
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM pages WHERE project_id = ?`,
+		`SELECT COUNT(*) FROM sources WHERE project_id = ?`,
+		`SELECT COUNT(*) FROM log_entries WHERE project_id = ?`,
+		`SELECT COUNT(*) FROM page_links WHERE project_id = ?`,
+	} {
+		var count int
+		if err := svc.Store.DB.QueryRowContext(ctx, query, demo.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("project rows remain for %q: %d", query, count)
+		}
+	}
+	if !svc.Blobs.Exists(src.SHA256) {
+		t.Fatal("blob still referenced by another project must be kept")
+	}
+	count, err := svc.Search.DocCount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("expected only keep project page and source in index, got %d docs", count)
+	}
+	if _, err := svc.SearchWiki(ctx, "demo", model.SearchInput{Query: "shared"}); err == nil {
+		t.Fatal("search for deleted project must fail")
+	}
+
+	if err := svc.DeleteProject(ctx, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if svc.Blobs.Exists(src.SHA256) {
+		t.Fatal("blob with no remaining references must be deleted")
+	}
+	count, err = svc.Search.DocCount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected empty index, got %d docs", count)
+	}
+}

@@ -244,6 +244,111 @@ func (s *Service) UpdateSchema(ctx context.Context, slug, schema string) error {
 	return err
 }
 
+// DeleteProject permanently removes a project and all of its pages, sources,
+// history and logs. Search index documents and blobs that are no longer
+// referenced are removed as well.
+func (s *Service) DeleteProject(ctx context.Context, slug string) error {
+	p, err := s.loadProjectBySlug(ctx, s.Store.DB, slug)
+	if err != nil {
+		return err
+	}
+	var pageIDs, sourceIDs, shas []string
+	err = s.Store.WithTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM pages WHERE project_id = ?`, p.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			pageIDs = append(pageIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		rows, err = tx.QueryContext(ctx, `SELECT id, sha256 FROM sources WHERE project_id = ?`, p.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, sha string
+			if err := rows.Scan(&id, &sha); err != nil {
+				rows.Close()
+				return err
+			}
+			sourceIDs = append(sourceIDs, id)
+			shas = append(shas, sha)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		now := timeString(s.nowTime())
+		if _, err := tx.ExecContext(ctx, `DELETE FROM search_outbox WHERE project_id = ?`, p.ID); err != nil {
+			return err
+		}
+		for _, id := range pageIDs {
+			if err := enqueueOutbox(ctx, tx, model.KindPage, id, p.ID, 0, "delete", now); err != nil {
+				return err
+			}
+		}
+		for _, id := range sourceIDs {
+			if err := enqueueOutbox(ctx, tx, model.KindSource, id, p.ID, 0, "delete", now); err != nil {
+				return err
+			}
+		}
+
+		// Delete child rows explicitly so foreign key cascades do not depend on
+		// table deletion order (page_sources references sources without cascade).
+		statements := []struct {
+			query string
+			args  []any
+		}{
+			{`DELETE FROM page_sources WHERE page_id IN (SELECT id FROM pages WHERE project_id = ?)
+				OR source_id IN (SELECT id FROM sources WHERE project_id = ?)`, []any{p.ID, p.ID}},
+			{`DELETE FROM page_links WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM page_aliases WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM page_revisions WHERE page_id IN (SELECT id FROM pages WHERE project_id = ?)`, []any{p.ID}},
+			{`DELETE FROM page_tags WHERE page_id IN (SELECT id FROM pages WHERE project_id = ?)`, []any{p.ID}},
+			{`DELETE FROM pages WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM sources WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM log_entries WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM token_grants WHERE project_id = ?`, []any{p.ID}},
+			{`DELETE FROM projects WHERE id = ?`, []any{p.ID}},
+		}
+		for _, stmt := range statements {
+			if _, err := tx.ExecContext(ctx, stmt.query, stmt.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, sha := range shas {
+		var refs int
+		if err := s.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE sha256 = ?`, sha).Scan(&refs); err != nil {
+			s.Logger.Warn("check source blob references failed", "project", slug, "sha256", sha, "error", err)
+			continue
+		}
+		if refs == 0 {
+			if err := s.Blobs.Delete(sha); err != nil {
+				s.Logger.Warn("delete source blob failed", "project", slug, "sha256", sha, "error", err)
+			}
+		}
+	}
+	s.tryFlush(ctx)
+	return nil
+}
+
 func (s *Service) GetSchema(ctx context.Context, projectSlug string) (model.SchemaInfo, error) {
 	p, err := s.loadProjectBySlug(ctx, s.Store.DB, projectSlug)
 	if err != nil {

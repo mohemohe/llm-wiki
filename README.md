@@ -186,6 +186,7 @@ stdio しか扱えない MCP クライアント向けに、リモートの `/mcp
 |---|---|---|
 | GET | `/api/v1/projects` | プロジェクト一覧 |
 | POST | `/api/v1/projects` | プロジェクト作成（`slug` / `name` / `description`） |
+| DELETE | `/api/v1/projects/{project}` | プロジェクト削除（ページ・ソース・履歴・ログを含む） |
 | GET | `/api/v1/projects/{project}/schema` | スキーマ |
 | GET | `/api/v1/projects/{project}/search?q=...&kind=page` | 検索 |
 | GET | `/api/v1/projects/{project}/pages` | ページ一覧 |
@@ -213,7 +214,7 @@ stdio しか扱えない MCP クライアント向けに、リモートの `/mcp
 - Markdown 編集（サーバー側プレビュー、出典選択、タグ、変更メモ）
 - 履歴・差分・過去リビジョンへの差し戻し、論理削除・復元
 - 生ソースのアップロード・閲覧・ダウンロード
-- ログ閲覧・追記、Lint レポート、スキーマ編集、プロジェクト設定
+- ログ閲覧・追記、Lint レポート、スキーマ編集、プロジェクト設定・削除（確認ダイアログあり）
 
 WebUI は Go の `html/template` と最小限の JavaScript で構成し、Node.js のビルドは不要です。
 Markdown の生 HTML は無効化し、CSP などのセキュリティヘッダを付与します。

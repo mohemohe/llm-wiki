@@ -601,6 +601,15 @@
     </form>
   </section>
 </div>
+<section class="card danger-zone stack">
+  <div>
+    <h2>プロジェクトを削除</h2>
+    <p class="small muted">このプロジェクトのページ、ソース、ログ、履歴をすべて完全に削除します。この操作は取り消せません。</p>
+  </div>
+  <form method="post" action="/p/{{.Project.Slug}}/settings/delete" data-confirm="プロジェクト「{{.Project.Name}}」を削除しますか？この操作は取り消せません。">
+    <button type="submit" class="danger">プロジェクトを削除</button>
+  </form>
+</section>
 {{template "footer" .}}
 {{end}}
 

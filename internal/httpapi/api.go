@@ -23,6 +23,7 @@ func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/projects", a.listProjects)
 	mux.HandleFunc("POST /api/v1/projects", a.createProject)
+	mux.HandleFunc("DELETE /api/v1/projects/{project}", a.deleteProject)
 	mux.HandleFunc("GET /api/v1/projects/{project}/schema", a.getSchema)
 	mux.HandleFunc("GET /api/v1/projects/{project}/search", a.search)
 	mux.HandleFunc("GET /api/v1/projects/{project}/pages", a.listPages)
@@ -126,6 +127,15 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
+}
+
+func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("project")
+	if err := a.Service.DeleteProject(r.Context(), slug); err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": slug})
 }
 
 func (a *API) getSchema(w http.ResponseWriter, r *http.Request) {

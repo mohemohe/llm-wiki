@@ -128,6 +128,8 @@ func (w *Web) Handler() http.Handler {
 	mux.HandleFunc("GET /p/{project}/lint", w.lint)
 	mux.HandleFunc("GET /p/{project}/settings", w.settings)
 	mux.HandleFunc("POST /p/{project}/settings", w.parseForm(w.updateSettings))
+	mux.HandleFunc("POST /p/{project}/settings/delete", w.parseForm(w.deleteProject))
+	mux.HandleFunc("POST /p/{project}/delete", w.parseForm(w.deleteProject))
 	mux.HandleFunc("POST /p/{project}/schema", w.parseForm(w.updateSchema))
 	mux.HandleFunc("POST /preview", w.parseForm(w.preview))
 	return mux
@@ -735,6 +737,19 @@ func (w *Web) updateSettings(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(rw, r, "/p/"+url.PathEscape(project.Slug)+"/settings?notice="+url.QueryEscape("設定を保存しました"), http.StatusSeeOther)
+}
+
+func (w *Web) deleteProject(rw http.ResponseWriter, r *http.Request) {
+	project, err := w.findProject(r, r.PathValue("project"))
+	if err != nil {
+		w.renderError(rw, r, 404, err)
+		return
+	}
+	if err := w.Service.DeleteProject(r.Context(), project.Slug); err != nil {
+		w.renderError(rw, r, model.AsError(err).Status, err)
+		return
+	}
+	http.Redirect(rw, r, "/?notice="+url.QueryEscape("プロジェクトを削除しました"), http.StatusSeeOther)
 }
 
 func (w *Web) updateSchema(rw http.ResponseWriter, r *http.Request) {

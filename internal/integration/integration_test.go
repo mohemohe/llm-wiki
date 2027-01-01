@@ -488,6 +488,48 @@ func TestRESTAPI(t *testing.T) {
 	if resp.StatusCode != 201 {
 		t.Fatalf("create project: %d %s", resp.StatusCode, body)
 	}
+	resp, body = do("DELETE", "/api/v1/projects/rest", nil, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete project: %d %s", resp.StatusCode, body)
+	}
+	resp, body = do("DELETE", "/api/v1/projects/rest", nil, "")
+	if resp.StatusCode != 404 {
+		t.Fatalf("delete missing project: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestWebProjectDeletion(t *testing.T) {
+	env := newEnv(t)
+	base := env.ts.URL
+
+	resp, err := http.Get(base + "/p/demo/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `action="/p/demo/settings/delete"`) || !strings.Contains(string(b), "data-confirm=") {
+		t.Fatalf("settings delete form missing: %d %s", resp.StatusCode, b)
+	}
+
+	resp, err = http.PostForm(base+"/p/demo/settings/delete", url.Values{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "プロジェクトを削除しました") {
+		t.Fatalf("web project delete: %d %s", resp.StatusCode, b)
+	}
+
+	resp, err = http.Get(base + "/p/demo/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("deleted project should be 404: %d", resp.StatusCode)
+	}
 }
 
 func strPtr(s string) *string { return &s }
